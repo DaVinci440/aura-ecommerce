@@ -1,0 +1,6 @@
+{
+  "name": "AURA Women's Apparel - E-Commerce & POE Specification",
+  "description": "Modest and Stylish by Ohemaaba: Women's clothing store with Ghana Cedis currency, no-code owner product upload with drag-and-drop imagery, real-time restocking, analytics, secure Point of Entry (POE) authentication, and interactive engineering specifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
