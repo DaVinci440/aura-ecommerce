@@ -16,11 +16,11 @@ export const CustomerAuth: React.FC<{ onNavigate: (path: string) => void }> = ({
     event.preventDefault();
     setError('');
     setSubmitting(true);
-    const success = mode === 'login' ? await login(email, password, 'customer') : await register(name, email, password);
-    if (success) {
-      showNotification(mode === 'login' ? 'Welcome back to the boutique.' : 'Customer account created successfully.', 'success');
+    const result = mode === 'login' ? await login(email, password, 'customer') : await register(name, email, password);
+    if (result && result !== 'mfa_required') {
+      showNotification(mode === 'login' ? 'Welcome back to the boutique.' : 'Account created. Check your email if confirmation is required.', 'success');
       onNavigate('/store');
-    } else {
+    } else if (result !== 'mfa_required') {
       setError(mode === 'login' ? 'Email or password is incorrect.' : 'Unable to create your account. Check the details and try again.');
     }
     setSubmitting(false);

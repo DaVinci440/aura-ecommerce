@@ -5,6 +5,7 @@ import {
   CartItem, Order, OrderStatus, PaymentMethod, DecodedToken, AIChatModel, AIRolePersona, ChatMessage
 } from "../types";
 import { INITIAL_USERS, INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_ORDERS } from "../data/mockData";
+import { getBrowserSupabaseClient } from "../lib/supabase";
 
 export type ViewMode = "store" | "profile" | "admin" | "owner-dashboard" | "sales-dashboard" | "specs";
 type AuthStep = "login" | "register" | "2fa" | "forgot" | "jwt-inspector";
@@ -14,6 +15,12 @@ type NotificationType = "success" | "error" | "info";
 interface Notification {
   message: string;
   type: NotificationType;
+}
+
+export interface MfaEnrollment {
+  factorId: string;
+  qrCode: string;
+  secret: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -48,19 +55,24 @@ interface StoreContextType {
   currentUser: User | null;
   token: string | null;
   decodedToken: DecodedToken | null;
-  tempLoginUser: Pick<User, "id" | "name" | "email" | "role"> | null;
-  login: (identifier: string, password: string, role?: Exclude<Role, "pending">) => Promise<boolean>;
+  tempLoginUser: Pick<User, "id" | "name" | "email" | "role" | "twoFactorEnabled"> | null;
+  login: (identifier: string, password: string, role?: Exclude<Role, "pending">) => Promise<Role | "mfa_required" | null>;
   register: (name: string, email: string, password: string) => Promise<boolean>;
   verify2FA: (code: string) => Promise<boolean>;
+  isPasswordRecovery: boolean;
   socialLogin: (provider: "google" | "facebook") => void;
   logout: () => void;
   switchUserPreset: (role: Role) => void;
-  requestSalesAccount: (name: string, password: string) => Promise<boolean>;
+  requestSalesAccount: (name: string, email: string, password: string) => Promise<boolean>;
   createOwnerAccount: (name: string, email: string, password: string, role: "sales" | "customer") => Promise<boolean>;
   registerOwner: (name: string, email: string, password: string, setupSecret: string) => Promise<boolean>;
-  requestPasswordReset: (email: string) => Promise<string | null>;
-  confirmPasswordReset: (token: string, newPassword: string) => Promise<boolean>;
-  toggleUser2FA: () => void;
+  requestPasswordReset: (email: string) => Promise<boolean>;
+  confirmPasswordReset: (newPassword: string) => Promise<boolean>;
+  mfaEnrollment: MfaEnrollment | null;
+  beginMfaEnrollment: () => Promise<MfaEnrollment | null>;
+  verifyMfaEnrollment: (code: string) => Promise<boolean>;
+  disableMfa: (code: string) => Promise<boolean>;
+  cancelMfaEnrollment: () => Promise<void>;
 
   // Notifications
   notification: Notification | null;
@@ -155,44 +167,17 @@ interface StoreProviderProps {
   children: ReactNode;
 }
 
-const loginPathForRole = (role: string) => {
-  if (role === "admin") return "/api/admin/login";
-  if (role === "sales") return "/api/sales/login";
-  return "/api/login"; // customer
-};
-
 export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
   // --- Auth state ---------------------------------------------------------
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem("token"));
-  const [tempToken, setTempToken] = useState<string | null>(null);
-  const [tempLoginUser, setTempLoginUser] = useState<Pick<User, "id" | "name" | "email" | "role"> | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [tempFactorId, setTempFactorId] = useState<string | null>(null);
+  const [pendingRole, setPendingRole] = useState<Exclude<Role, "pending">>("customer");
+  const [tempLoginUser, setTempLoginUser] = useState<Pick<User, "id" | "name" | "email" | "role" | "twoFactorEnabled"> | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [mfaEnrollment, setMfaEnrollment] = useState<MfaEnrollment | null>(null);
 
   const decodedToken = useMemo(() => (token ? decodeJwt(token) : null), [token]);
-
-  React.useEffect(() => {
-    if (!token || currentUser) return;
-    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then(async response => {
-        if (!response.ok) throw new Error('Session expired');
-        return response.json();
-      })
-      .then(data => {
-        if (data.user) {
-          setCurrentUser(data.user);
-          localStorage.setItem('role', data.user.role);
-        }
-      })
-      .catch(() => {
-        localStorage.removeItem('token');
-        localStorage.removeItem('role');
-        setToken(null);
-      });
-  }, [token, currentUser]);
-
-  // Rehydrate the authenticated user after a page refresh using the server as
-  // the source of truth for the current role.
-
 
   // --- Notifications -------------------------------------------------------
   const [notification, setNotification] = useState<Notification | null>(null);
@@ -200,6 +185,95 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
     setNotification({ message, type });
     setTimeout(() => setNotification(current => (current?.message === message ? null : current)), 4000);
   }, []);
+
+  const loadAuthenticatedProfile = useCallback(async (
+    accessToken: string,
+    expectedRole?: Exclude<Role, "pending">
+  ): Promise<User | null> => {
+    const response = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not load the Supabase user profile');
+    if (expectedRole && data.user.role !== expectedRole && !(expectedRole === 'admin' && data.user.role === 'owner')) {
+      throw new Error('This account is not authorized for this portal');
+    }
+    const { data: factors, error: factorsError } = await getBrowserSupabaseClient().auth.mfa.listFactors();
+    if (factorsError) throw factorsError;
+    const verifiedFactor = factors.totp.find(factor => factor.status === 'verified');
+    if (data.requiresMfa || (verifiedFactor && !data.user.twoFactorEnabled)) {
+      if (!verifiedFactor) throw new Error('MFA is enabled for this account, but no verified TOTP factor is available');
+      setTempFactorId(verifiedFactor.id);
+      setPendingRole(expectedRole ?? data.user.role);
+      setTempLoginUser(data.user);
+      setAuthStep('2fa');
+      setIsAuthModalOpen(true);
+      return null;
+    }
+    setCurrentUser(data.user);
+    setTempFactorId(null);
+    setTempLoginUser(null);
+    setIsAuthModalOpen(false);
+    setAuthStep('login');
+    return data.user as User;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      const client = getBrowserSupabaseClient();
+      localStorage.removeItem('token');
+      localStorage.removeItem('role');
+      const hydrate = async (session: { access_token: string } | null) => {
+        if (!active) return;
+        setToken(session?.access_token ?? null);
+        if (!session) {
+          setCurrentUser(null);
+          setTempFactorId(null);
+          setTempLoginUser(null);
+          return;
+        }
+        try {
+          await loadAuthenticatedProfile(session.access_token);
+        } catch (error) {
+          console.error('Supabase session restore failed:', error);
+          setCurrentUser(null);
+          showNotification(error instanceof Error ? error.message : 'Could not restore your Supabase session', 'error');
+        }
+      };
+      const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+        if (!active) return;
+        setToken(session?.access_token ?? null);
+        if (event === 'SIGNED_OUT') {
+          setCurrentUser(null);
+          setTempFactorId(null);
+          setTempLoginUser(null);
+          setIsPasswordRecovery(false);
+        }
+        if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true);
+        if (session && ['INITIAL_SESSION', 'PASSWORD_RECOVERY', 'USER_UPDATED'].includes(event)) {
+          queueMicrotask(() => void hydrate(session));
+        }
+      });
+      void client.auth.getSession().then(({ data, error }) => {
+        if (error) throw error;
+        return hydrate(data.session);
+      }).catch(error => {
+        console.error('Supabase session restore failed:', error);
+        if (active) showNotification('Could not restore your Supabase session', 'error');
+      });
+      return () => {
+        active = false;
+        subscription.unsubscribe();
+      };
+    } catch (error) {
+      console.error('Supabase client configuration error:', error);
+      showNotification(error instanceof Error ? error.message : 'Supabase is not configured', 'error');
+      return () => {
+        active = false;
+      };
+    }
+  }, [loadAuthenticatedProfile, showNotification]);
 
   // --- Navigation / UI state ------------------------------------------------
   const [viewMode, setViewMode] = useState<ViewMode>("store");
@@ -254,107 +328,124 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
 
   const login = useCallback(async (identifier: string, password: string, role: Exclude<Role, "pending"> = "customer") => {
     try {
-      const res = await fetch(loginPathForRole(role), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: identifier, password }),
+      const client = getBrowserSupabaseClient();
+      const { data, error } = await client.auth.signInWithPassword({
+        email: identifier.trim().toLowerCase(),
+        password,
       });
-      const data = await res.json();
-
-      if (!res.ok) {
-        showNotification(data.error || "Sign in failed", "error");
-        return false;
-      }
-
-      if (data.requires2FA) {
-        setTempToken(data.tempToken);
-        setTempLoginUser(data.user);
-        setAuthStep("2fa");
-        return false; // caller navigates only on a *complete* login; 2FA step handles the rest
-      }
-
-      localStorage.setItem("token", data.token);
-      localStorage.setItem("role", data.user.role);
-      setToken(data.token);
-      setCurrentUser(data.user);
-      setIsAuthModalOpen(false);
-      return true;
+      if (error) throw error;
+      if (!data.session) throw new Error('Supabase Auth did not create a session');
+      setToken(data.session.access_token);
+      setPendingRole(role);
+      const user = await loadAuthenticatedProfile(data.session.access_token, role);
+      return user?.role ?? 'mfa_required';
     } catch (err) {
       console.error("Login failed:", err);
-      showNotification("Could not reach the server", "error");
-      return false;
+      try {
+        const { error } = await getBrowserSupabaseClient().auth.signOut();
+        if (error) console.error('Could not clear the rejected Supabase session:', error);
+      } catch (signOutError) {
+        console.error('Could not clear the rejected Supabase session:', signOutError);
+      }
+      showNotification(err instanceof Error ? err.message : "Could not sign in with Supabase Auth", "error");
+      return null;
     }
-  }, [showNotification]);
+  }, [loadAuthenticatedProfile, showNotification]);
 
   const register = useCallback(async (name: string, email: string, password: string) => {
     try {
-      const res = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password }),
+      const { data, error } = await getBrowserSupabaseClient().auth.signUp({
+        email: email.trim().toLowerCase(),
+        password,
+        options: { data: { name: name.trim() } },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        showNotification(data.error || "Registration failed", "error");
-        return false;
+      if (error) throw error;
+      if (data.session) {
+        setToken(data.session.access_token);
+        await loadAuthenticatedProfile(data.session.access_token, 'customer');
+      } else {
+        showNotification('Check your email to confirm your account before signing in.', 'info');
       }
-      // Registration doesn't auto-issue a token server-side (registerCustomer
-      // only creates the account), so send the person into the normal login
-      // flow immediately after rather than pretending they're signed in.
-      return login(email, password, "customer");
+      return true;
     } catch (err) {
       console.error("Registration failed:", err);
-      showNotification("Could not reach the server", "error");
+      showNotification(err instanceof Error ? err.message : "Could not register with Supabase Auth", "error");
       return false;
     }
-  }, [login, showNotification]);
+  }, [loadAuthenticatedProfile, showNotification]);
 
   const verify2FA = useCallback(async (code: string) => {
-    if (!tempToken) {
-      showNotification("Your 2FA session expired — please sign in again.", "error");
+    if (!tempFactorId) {
+      showNotification("Your MFA challenge expired — please sign in again.", "error");
       setAuthStep("login");
       return false;
     }
     try {
-      const res = await fetch("/api/auth/verify-2fa", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tempToken, code }),
+      const { error } = await getBrowserSupabaseClient().auth.mfa.challengeAndVerify({
+        factorId: tempFactorId,
+        code,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        showNotification(data.error || "Invalid authentication code", "error");
-        return false;
+      if (error) throw error;
+      const { data, error: sessionError } = await getBrowserSupabaseClient().auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!data.session) throw new Error('Supabase session expired during MFA verification');
+      setToken(data.session.access_token);
+      if (tempLoginUser?.twoFactorEnabled === false) {
+        const response = await fetch('/api/auth/mfa-status', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${data.session.access_token}`,
+          },
+          body: JSON.stringify({ enabled: true }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not enable MFA for this profile');
       }
-      localStorage.setItem("token", data.token);
-      localStorage.setItem("role", data.user.role);
-      setToken(data.token);
-      setCurrentUser(data.user);
-      setTempToken(null);
-      setTempLoginUser(null);
-      setIsAuthModalOpen(false);
-      return true;
+      return Boolean(await loadAuthenticatedProfile(data.session.access_token, pendingRole));
     } catch (err) {
       console.error("2FA verification failed:", err);
-      showNotification("Could not reach the server", "error");
+      showNotification(err instanceof Error ? err.message : "Invalid authentication code", "error");
       return false;
     }
-  }, [tempToken, showNotification]);
+  }, [tempFactorId, tempLoginUser, pendingRole, loadAuthenticatedProfile, showNotification]);
 
-  // There is no OAuth provider wired up on the backend — this is a UI stub
-  // so the buttons don't silently do nothing. Being upfront about that here
-  // rather than faking a successful sign-in.
-  const socialLogin = useCallback((provider: "google" | "facebook") => {
-    showNotification(`${provider === "google" ? "Google" : "Facebook"} SSO isn't connected on the backend yet.`, "info");
+  const socialLogin = useCallback(async (provider: "google" | "facebook") => {
+    try {
+      const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({
+        provider,
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) throw error;
+    } catch (error) {
+      console.error(`${provider} sign-in failed:`, error);
+      showNotification(error instanceof Error ? error.message : `${provider} sign-in failed`, "error");
+    }
   }, [showNotification]);
 
   const logout = useCallback(() => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
+    try {
+      void getBrowserSupabaseClient().auth.signOut().then(({ error }) => {
+        if (error) {
+          console.error('Supabase sign-out failed:', error);
+          showNotification(error.message, 'error');
+        }
+      }).catch(error => {
+        console.error('Supabase sign-out failed:', error);
+        showNotification('Could not sign out of Supabase Auth', 'error');
+      });
+    } catch (error) {
+      console.error('Supabase sign-out failed:', error);
+      showNotification(error instanceof Error ? error.message : 'Could not sign out of Supabase Auth', 'error');
+    }
     setToken(null);
     setCurrentUser(null);
+    setTempFactorId(null);
+    setTempLoginUser(null);
+    setIsAuthModalOpen(false);
+    setAuthStep('login');
     setViewMode("store");
-  }, []);
+  }, [showNotification]);
 
   // Demo convenience only (not a real auth action): lets an admin preview the
   // storefront as another role without a full sign-out/sign-in round trip.
@@ -371,12 +462,12 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
     showNotification(`Previewing as ${role}`, "info");
   }, [showNotification]);
 
-  const requestSalesAccount = useCallback(async (name: string, password: string) => {
+  const requestSalesAccount = useCallback(async (name: string, email: string, password: string) => {
     try {
       const res = await fetch("/api/auth/request-sales-account", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, password }),
+        body: JSON.stringify({ name, email, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -386,7 +477,7 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
       return true;
     } catch (err) {
       console.error("Sales account request failed:", err);
-      showNotification("Could not reach the server", "error");
+      showNotification(err instanceof Error ? err.message : "Could not reach the server", "error");
       return false;
     }
   }, [showNotification]);
@@ -430,79 +521,160 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
         showNotification(data.error || "Owner registration failed", "error");
         return false;
       }
-      localStorage.setItem("token", data.token);
-      localStorage.setItem("role", data.user.role);
-      setToken(data.token);
-      setCurrentUser(data.user);
-      return true;
+      return Boolean(await login(email, password, 'admin'));
     } catch (err) {
       console.error("Owner registration failed:", err);
-      showNotification("Could not reach the server", "error");
+      showNotification(err instanceof Error ? err.message : "Could not reach the server", "error");
+      return false;
+    }
+  }, [login, showNotification]);
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    try {
+      const { error } = await getBrowserSupabaseClient().auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+        redirectTo: `${window.location.origin}/auth?reset=1`,
+      });
+      if (error) throw error;
+      showNotification('If an account exists for that email, Supabase Auth will send a password reset link.', 'info');
+      return true;
+    } catch (err) {
+      console.error("Password reset request failed:", err);
+      showNotification(err instanceof Error ? err.message : "Could not start password reset", "error");
       return false;
     }
   }, [showNotification]);
 
-  // Starts a password reset for any account (owner/admin/sales/customer),
-  // identified by email. In dev mode the backend returns the raw reset token
-  // directly in the response (there is no email-sending service wired up in
-  // this project), so the caller can hand it straight to
-  // confirmPasswordReset. In production the token is withheld and this
-  // resolves to null — the UI should tell the user to check their email
-  // once a real email service is connected.
-  const requestPasswordReset = useCallback(async (email: string) => {
+  const confirmPasswordReset = useCallback(async (newPassword: string) => {
     try {
-      const res = await fetch("/api/auth/password-reset", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showNotification(data.error || "Could not start password reset", "error");
-        return null;
-      }
-      if (!data.resetToken) {
-        showNotification(data.message || "If an account exists for that email, a reset link has been sent", "info");
-      }
-      return (data.resetToken as string | undefined) ?? null;
+      const { error } = await getBrowserSupabaseClient().auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      const { error: signOutError } = await getBrowserSupabaseClient().auth.signOut();
+      if (signOutError) throw signOutError;
+      setIsPasswordRecovery(false);
+      showNotification('Password updated. Sign in with your new password.', 'success');
+      return true;
     } catch (err) {
-      console.error("Password reset request failed:", err);
-      showNotification("Could not reach the server", "error");
+      console.error("Password reset confirmation failed:", err);
+      showNotification(err instanceof Error ? err.message : "Could not reset password", "error");
+      return false;
+    }
+  }, [showNotification]);
+
+  const beginMfaEnrollment = useCallback(async () => {
+    try {
+      const { data, error } = await getBrowserSupabaseClient().auth.mfa.enroll({
+        factorType: 'totp',
+        friendlyName: 'Modest & Stylish authenticator',
+      });
+      if (error) throw error;
+      if (!data.totp) throw new Error('Supabase Auth did not return TOTP enrollment details');
+      const enrollment = {
+        factorId: data.id,
+        qrCode: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.totp.qr_code)}`,
+        secret: data.totp.secret,
+      };
+      setMfaEnrollment(enrollment);
+      return enrollment;
+    } catch (error) {
+      console.error('MFA enrollment could not start:', error);
+      showNotification(error instanceof Error ? error.message : 'Could not start TOTP enrollment', 'error');
       return null;
     }
   }, [showNotification]);
 
-  const confirmPasswordReset = useCallback(async (token: string, newPassword: string) => {
+  const verifyMfaEnrollment = useCallback(async (code: string) => {
+    if (!mfaEnrollment) return false;
     try {
-      const res = await fetch("/api/auth/password-reset/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, newPassword }),
+      const client = getBrowserSupabaseClient();
+      const { error } = await client.auth.mfa.challengeAndVerify({
+        factorId: mfaEnrollment.factorId,
+        code,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        showNotification(data.error || "Could not reset password", "error");
-        return false;
-      }
-      showNotification(data.message || "Password updated", "success");
+      if (error) throw error;
+      const { data: sessionData, error: sessionError } = await client.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) throw new Error('Supabase session expired during MFA enrollment');
+      const response = await fetch('/api/auth/mfa-status', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not enable MFA for this profile');
+      setToken(sessionData.session.access_token);
+      setCurrentUser(result.user);
+      setMfaEnrollment(null);
+      showNotification('Supabase Auth TOTP MFA is enabled.', 'success');
       return true;
-    } catch (err) {
-      console.error("Password reset confirmation failed:", err);
-      showNotification("Could not reach the server", "error");
+    } catch (error) {
+      console.error('MFA enrollment verification failed:', error);
+      showNotification(error instanceof Error ? error.message : 'Could not verify the TOTP code', 'error');
+      return false;
+    }
+  }, [mfaEnrollment, showNotification]);
+
+  const disableMfa = useCallback(async (code: string) => {
+    try {
+      const client = getBrowserSupabaseClient();
+      const { data: factorData, error: factorError } = await client.auth.mfa.listFactors();
+      if (factorError) throw factorError;
+      const factor = factorData.totp.find(item => item.status === 'verified');
+      if (!factor) throw new Error('No verified TOTP factor is available to disable');
+      const { error: challengeError } = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+      if (challengeError) throw challengeError;
+      const { data: sessionData, error: sessionError } = await client.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) throw new Error('Supabase session expired during MFA verification');
+
+      const updateStatus = async (enabled: boolean) => {
+        const response = await fetch('/api/auth/mfa-status', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionData.session!.access_token}`,
+          },
+          body: JSON.stringify({ enabled }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not update MFA settings');
+        return result.user as User;
+      };
+
+      const updatedUser = await updateStatus(false);
+      const { error: unenrollError } = await client.auth.mfa.unenroll({ factorId: factor.id });
+      if (unenrollError) {
+        try {
+          await updateStatus(true);
+        } catch (restoreError) {
+          console.error('Could not restore the MFA profile flag after unenrollment failed:', restoreError);
+        }
+        throw unenrollError;
+      }
+      setCurrentUser({ ...updatedUser, twoFactorEnabled: false });
+      showNotification('Supabase Auth TOTP MFA is disabled.', 'success');
+      return true;
+    } catch (error) {
+      console.error('MFA disable failed:', error);
+      showNotification(error instanceof Error ? error.message : 'Could not disable MFA', 'error');
       return false;
     }
   }, [showNotification]);
 
-  // The backend has no endpoint to persist a 2FA enrollment change — this is
-  // a local-only demo toggle so the UI has something to show, not a real
-  // security setting. Said so explicitly rather than pretending it's wired up.
-  const toggleUser2FA = useCallback(() => {
-    setCurrentUser(prev => {
-      if (!prev) return prev;
-      return { ...prev, twoFactorEnabled: !prev.twoFactorEnabled };
+  const cancelMfaEnrollment = useCallback(async () => {
+    if (!mfaEnrollment) return;
+    const { error } = await getBrowserSupabaseClient().auth.mfa.unenroll({
+      factorId: mfaEnrollment.factorId,
     });
-    showNotification("2FA preference updated locally (demo only — not persisted to the server).", "info");
-  }, [showNotification]);
+    if (error) {
+      console.error('Could not cancel MFA enrollment:', error);
+      showNotification(error.message, 'error');
+      return;
+    }
+    setMfaEnrollment(null);
+  }, [mfaEnrollment, showNotification]);
 
   // =====================================================================
   // Catalog / cart / wishlist / orders / reviews
@@ -713,9 +885,10 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
   }, [sendChatMessage]);
 
   const value: StoreContextType = {
-    currentUser, token, decodedToken, tempLoginUser,
+    currentUser, token, decodedToken, tempLoginUser, isPasswordRecovery,
     login, register, verify2FA, socialLogin, logout, switchUserPreset,
-    requestSalesAccount, createOwnerAccount, registerOwner, requestPasswordReset, confirmPasswordReset, toggleUser2FA,
+    requestSalesAccount, createOwnerAccount, registerOwner, requestPasswordReset, confirmPasswordReset,
+    mfaEnrollment, beginMfaEnrollment, verifyMfaEnrollment, disableMfa, cancelMfaEnrollment,
     notification, showNotification,
     viewMode, setViewMode,
     isAuthModalOpen, setIsAuthModalOpen, authStep, setAuthStep,

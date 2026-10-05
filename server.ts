@@ -3,7 +3,7 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
-import { authRouter, pendingAccountsRouter, customerLoginRouter, adminLoginRouter, salesLoginRouter, registerSalesAccount, registerOwnerAccount, registerOwnerBootstrap, requireAuth, requireAnyRole, requireRole } from "./backend/auth/auth";
+import { authRouter, pendingAccountsRouter, registerSalesAccount, registerOwnerAccount, registerOwnerBootstrap, requireAuth, requireAnyRole, requireRole } from "./backend/auth/auth";
 import { activityRouter } from "./backend/activity/activity";
 import { specsRouter } from "./backend/specs/specs";
 import { getSupabaseClient } from "./backend/supabase";
@@ -51,9 +51,6 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
 
   app.use("/api/auth", authRouter);
-  app.use("/api", customerLoginRouter);
-  app.use("/api/admin", adminLoginRouter);
-  app.use("/api/sales", salesLoginRouter);
   app.use("/api/users", pendingAccountsRouter);
   app.use("/api/activity", activityRouter);
   app.use("/api/specs", specsRouter);
@@ -67,9 +64,9 @@ async function startServer() {
       const dbStarted = performance.now();
       const supabase = getSupabaseClient();
       const [users, activities, pendingUsers, lastActivityResult] = await Promise.all([
-        supabase.from('users').select('id', { count: 'exact', head: true }),
+        supabase.from('profiles').select('id', { count: 'exact', head: true }),
         supabase.from('activities').select('id', { count: 'exact', head: true }),
-        supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'pending').eq('status', 'awaiting_approval'),
+        supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'pending').eq('status', 'awaiting_approval'),
         supabase.from('activities').select('user,role,action,timestamp').order('timestamp', { ascending: false }).limit(1).maybeSingle(),
       ]);
       const databaseError = users.error || activities.error || pendingUsers.error || lastActivityResult.error;

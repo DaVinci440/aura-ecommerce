@@ -19,6 +19,7 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { OrderStatus } from '../../types';
 import { formatPrice } from '../../utils/currency';
+import { MfaSettings } from './MfaSettings';
 
 export const CustomerProfile: React.FC = () => {
   const { 
@@ -28,7 +29,6 @@ export const CustomerProfile: React.FC = () => {
     products, 
     toggleWishlist, 
     addToCart, 
-    toggleUser2FA, 
     setAuthStep, 
     setIsAuthModalOpen,
     setSelectedProductId
@@ -313,43 +313,7 @@ export const CustomerProfile: React.FC = () => {
       {activeTab === 'security' && (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-6 space-y-6">
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <Shield className="w-5 h-5 text-emerald-600" />
-                  <h3 className="text-sm font-bold text-slate-900">Two-Factor Authentication (2FA)</h3>
-                </div>
-                <button
-                  onClick={toggleUser2FA}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    currentUser.twoFactorEnabled
-                      ? 'bg-rose-100 text-rose-800 hover:bg-rose-200'
-                      : 'bg-indigo-600 text-white hover:bg-indigo-500'
-                  }`}
-                >
-                  {currentUser.twoFactorEnabled ? 'Disable 2FA' : 'Enable 2FA'}
-                </button>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Require a 6-digit Time-based One-Time Password (RFC 6238 TOTP) from Google Authenticator, Authy, or 1Password when signing in.
-              </p>
-
-              {currentUser.twoFactorEnabled && (
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                  <div className="flex items-center space-x-2 text-xs text-slate-700">
-                    <QrCode className="w-4 h-4 text-slate-500" />
-                    <span>Configured Authenticator Secret Key:</span>
-                  </div>
-                  <p className="font-mono text-xs bg-slate-900 text-indigo-300 p-2 rounded tracking-widest text-center font-bold">
-                    {currentUser.twoFactorSecret || 'JBSWY3DPEHPK3PXP'}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Scan with any authenticator app or enter the Base32 secret directly.
-                  </p>
-                </div>
-              )}
-            </div>
+            <MfaSettings />
 
             <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
@@ -357,7 +321,7 @@ export const CustomerProfile: React.FC = () => {
                 <span>Password &amp; Credentials</span>
               </h3>
               <p className="text-xs text-slate-500">
-                Password hash stored using Bcrypt algorithm (salt rounds = 12).
+                Passwords and recovery are managed by Supabase Auth.
               </p>
               <button
                 onClick={() => {

@@ -100,7 +100,6 @@ const MainContent: React.FC = () => {
       <ProductDetailModal />
       <CartDrawer />
       <CheckoutModal />
-      <AuthModal />
       <OhemaabaAssistant />
 
       {/* Global Footer */}
@@ -155,6 +154,7 @@ export default function App() {
       {path === '/owner/register' && <RoleAuthPage mode="owner-register" onNavigate={navigate} />}
       {['/admin/dashboard', '/owner/dashboard', '/sales-dashboard'].includes(path) && <DashboardRoute path={path} />}
       {!['/auth', '/login', '/customer/auth', '/admin/login', '/sales/login', '/sales/register', '/owner/register', '/admin/dashboard', '/owner/dashboard', '/sales-dashboard'].includes(path) && <MainContent />}
+      <AuthModal />
     </StoreProvider>
   );
 }

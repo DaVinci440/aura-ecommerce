@@ -7,7 +7,6 @@ export interface User {
   role: Role;
   avatarUrl?: string;
   twoFactorEnabled?: boolean;
-  twoFactorSecret?: string;
   status?: 'active' | 'awaiting_approval' | 'rejected';
   createdAt: string;
   lastLogin?: string;
@@ -179,4 +178,3 @@ export interface ChatMessage {
   modelUsed?: AIChatModel;
   searchUsed?: boolean;
 }
-

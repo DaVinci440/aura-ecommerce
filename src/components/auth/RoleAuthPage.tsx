@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { Role } from '../../types';
 import { useStore } from '../../context/StoreContext';
@@ -28,14 +28,11 @@ const pageConfig: Record<
   'owner-register': { title: 'Create staff account', eyebrow: 'Owner account management', submit: 'Create active account' }
 };
 
-const salesEmailForName = (name: string) => {
-  const parts = name.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const emailBase = parts.map(part => part.replace(/[^a-z0-9]/g, '')).filter(Boolean).join('.');
-  return `${emailBase || 'staff.member'}@m&s.sales`;
-};
-
 export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) => {
-  const { login, requestSalesAccount, createOwnerAccount, registerOwner, requestPasswordReset, confirmPasswordReset, showNotification, currentUser } = useStore();
+  const {
+    login, requestSalesAccount, createOwnerAccount, registerOwner, requestPasswordReset,
+    confirmPasswordReset, showNotification, currentUser, authStep, isPasswordRecovery
+  } = useStore();
   const config = pageConfig[mode];
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -51,39 +48,40 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
   const isOwnerBootstrap = mode === 'owner-register' && !canManageAccounts;
   const isLoginMode = mode === 'staff-auth' || mode === 'customer-login' || mode === 'admin-login' || mode === 'sales-login';
 
-  // Password reset is a self-contained sub-flow shown in place of the normal
-  // login form. 'request' asks for the email; 'complete' asks for the new
-  // password. The dev-mode token from requestPasswordReset is stored and
-  // sent straight to confirmPasswordReset — there is no email service wired
-  // up in this project, so this is the only way the flow can complete
-  // locally. Wire up a real mailer before relying on this in production.
-  const [resetView, setResetView] = useState<'hidden' | 'request' | 'complete'>('hidden');
+  const [resetView, setResetView] = useState<'hidden' | 'request' | 'sent' | 'complete'>('hidden');
   const [resetEmail, setResetEmail] = useState('');
-  const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [resetSubmitting, setResetSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isPasswordRecovery) setResetView('complete');
+  }, [isPasswordRecovery]);
+
+  useEffect(() => {
+    if (!currentUser || !isLoginMode || isPasswordRecovery) return;
+    onNavigate(
+      currentUser.role === 'owner' ? '/owner/dashboard'
+        : currentUser.role === 'admin' ? '/admin/dashboard'
+        : currentUser.role === 'sales' ? '/sales-dashboard'
+        : '/store'
+    );
+  }, [currentUser, isLoginMode, isPasswordRecovery, onNavigate]);
 
   const handleRequestReset = async (event: React.FormEvent) => {
     event.preventDefault();
     setResetSubmitting(true);
-    const token = await requestPasswordReset(resetEmail);
-    if (token) {
-      setResetToken(token);
-      setResetView('complete');
-    } else {
-      setResetView('hidden');
-    }
+    const sent = await requestPasswordReset(resetEmail);
+    if (sent) setResetView('sent');
     setResetSubmitting(false);
   };
 
   const handleConfirmReset = async (event: React.FormEvent) => {
     event.preventDefault();
     setResetSubmitting(true);
-    const success = await confirmPasswordReset(resetToken, newPassword);
+    const success = await confirmPasswordReset(newPassword);
     if (success) {
       setResetView('hidden');
       setResetEmail('');
-      setResetToken('');
       setNewPassword('');
     }
     setResetSubmitting(false);
@@ -95,7 +93,7 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
     setSubmitting(true);
 
     if (mode === 'sales-register') {
-      const submitted = await requestSalesAccount(name, password);
+      const submitted = await requestSalesAccount(name, email, password);
       if (submitted) {
         showNotification('Your account request has been submitted and awaits admin approval.', 'success');
         onNavigate('/sales/login');
@@ -116,18 +114,18 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
         : mode === 'customer-login' ? 'customer'
         : (config.role as Exclude<Role, 'customer' | 'pending'>);
 
-      const authenticated = await login(email, password, loginRole);
-      if (authenticated) {
+      const authenticatedRole = await login(email, password, loginRole);
+      if (authenticatedRole && authenticatedRole !== 'mfa_required') {
         onNavigate(
-          localStorage.getItem('role') === 'owner'
+          authenticatedRole === 'owner'
             ? '/owner/dashboard'
-            : loginRole === 'admin'
+            : authenticatedRole === 'admin'
             ? '/admin/dashboard'
-            : loginRole === 'sales'
+            : authenticatedRole === 'sales'
             ? '/sales-dashboard'
             : '/store'
         );
-      } else {
+      } else if (authenticatedRole !== 'mfa_required' && authStep !== '2fa') {
         setCredentialError('Email or password is incorrect, or this account is not authorized for this portal.');
       }
     }
@@ -143,7 +141,7 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
             <ShieldCheck className="w-4 h-4" />{config.eyebrow}
           </div>
           <h1 className="mt-3 text-3xl font-serif font-bold">{config.title}</h1>
-          <p className="mt-2 text-sm text-slate-300">Role access is granted only by the server-issued JWT.</p>
+          <p className="mt-2 text-sm text-slate-300">Sign in securely with Supabase Auth.</p>
         </div>
         {isLoginMode && resetView !== 'hidden' ? (
           resetView === 'request' ? (
@@ -175,21 +173,24 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
                 Back to sign in
               </button>
             </form>
+          ) : resetView === 'sent' ? (
+            <div className="p-7 space-y-4">
+              <p className="text-sm text-slate-700">
+                If an account exists for <strong>{resetEmail}</strong>, Supabase Auth will send a password reset link.
+              </p>
+              <button
+                type="button"
+                onClick={() => setResetView('hidden')}
+                className="w-full text-center text-xs text-slate-500 hover:text-slate-800"
+              >
+                Back to sign in
+              </button>
+            </div>
           ) : (
             <form onSubmit={handleConfirmReset} className="p-7 space-y-5">
               <p className="text-xs text-slate-500">
-                This project has no email service configured, so the reset token is shown here directly instead of
-                being emailed. It expires in 15 minutes.
+                Choose a new password for your account.
               </p>
-              <label className="block text-sm text-slate-700">
-                Reset token
-                <input
-                  required
-                  value={resetToken}
-                  onChange={event => setResetToken(event.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-xs"
-                />
-              </label>
               <label className="block text-sm text-slate-700">
                 New password
                 <input
@@ -284,11 +285,13 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
 
           {mode === 'sales-register' ? (
             <label className="block text-sm text-slate-700">
-              Assigned sales email
+              Email address
               <input
-                readOnly
-                value={salesEmailForName(name)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 font-mono"
+                required
+                type="email"
+                value={email}
+                onChange={event => setEmail(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5"
               />
             </label>
           ) : (

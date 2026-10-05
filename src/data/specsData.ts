@@ -5,33 +5,25 @@ export const SQL_SCHEMA_DDL = `-- ==============================================
 -- ============================================================================
 
 -- 1. ENUMS
-CREATE TYPE user_role AS ENUM ('owner', 'admin', 'sales', 'customer', 'pending');
 CREATE TYPE order_status AS ENUM ('pending', 'paid', 'shipped', 'delivered', 'cancelled');
 CREATE TYPE product_category AS ENUM ('dresses', 'tops', 'bottoms', 'outerwear', 'accessories');
 CREATE TYPE payment_gateway AS ENUM ('stripe', 'paypal', 'mobile_money');
 
--- 2. USERS TABLE (App-managed authentication)
-CREATE TABLE users (
-    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-    name VARCHAR(120) NOT NULL,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    role user_role NOT NULL DEFAULT 'customer',
-    two_factor_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-    two_factor_secret TEXT,
+-- 2. AUTH PROFILES (credentials and MFA factors are managed by Supabase Auth)
+CREATE TABLE public.profiles (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'customer'
+      CHECK (role IN ('owner', 'admin', 'sales', 'customer', 'pending')),
     status TEXT NOT NULL DEFAULT 'active'
       CHECK (status IN ('active', 'awaiting_approval', 'rejected')),
+    mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    legacy_user_id TEXT UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 3. PASSWORD RESET TOKENS
-CREATE TABLE password_reset_tokens (
-    token_hash TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at TIMESTAMPTZ NOT NULL
-);
-
--- 4. ACTIVITY AUDIT LOG
+-- 3. ACTIVITY AUDIT LOG
 CREATE TABLE activities (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "user" TEXT NOT NULL,
@@ -40,7 +32,7 @@ CREATE TABLE activities (
     timestamp TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 5. SYSTEM SPECIFICATIONS
+-- 4. SYSTEM SPECIFICATIONS
 CREATE TABLE specs (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     title VARCHAR(200) NOT NULL,
@@ -84,7 +76,7 @@ CREATE TABLE inventory_stock_logs (
     stock_adjustment INTEGER NOT NULL,
     current_stock INTEGER NOT NULL,
     reason VARCHAR(255) NOT NULL DEFAULT 'Owner dashboard restock',
-    performed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    performed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -95,14 +87,14 @@ CREATE TABLE media_assets (
     cdn_url VARCHAR(500) NOT NULL,
     mime_type VARCHAR(100) NOT NULL,
     size_bytes INTEGER NOT NULL,
-    uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    uploaded_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 9. ORDERS TABLE
 CREATE TABLE orders (
     id VARCHAR(36) PRIMARY KEY, -- e.g. ORD-2026-8891
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
     subtotal NUMERIC(10, 2) NOT NULL,
     shipping NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     tax NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
@@ -136,7 +128,7 @@ CREATE TABLE order_items (
 -- 9. CART_ITEMS TABLE (Server-side Session/User Cart Persistence)
 CREATE TABLE cart_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
     size VARCHAR(10) NOT NULL,
     color VARCHAR(50) NOT NULL,
@@ -150,7 +142,7 @@ CREATE TABLE cart_items (
 CREATE TABLE product_reviews (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
     comment TEXT NOT NULL,
     verified_purchase BOOLEAN DEFAULT FALSE,
@@ -164,26 +156,25 @@ CREATE INDEX idx_orders_user_id ON orders(user_id);
 CREATE INDEX idx_orders_status ON orders(status);
 CREATE INDEX idx_order_items_order_id ON order_items(order_id);
 CREATE INDEX idx_cart_user_id ON cart_items(user_id);
-CREATE INDEX users_pending_accounts_idx ON users(created_at DESC) WHERE role = 'pending' AND status = 'awaiting_approval';
-CREATE UNIQUE INDEX users_one_owner_idx ON users(role) WHERE role = 'owner';
+CREATE INDEX profiles_pending_accounts_idx ON public.profiles(created_at DESC) WHERE role = 'pending' AND status = 'awaiting_approval';
+CREATE UNIQUE INDEX profiles_one_active_owner_idx ON public.profiles(role) WHERE role = 'owner' AND status = 'active';
 CREATE INDEX activities_timestamp_idx ON activities(timestamp DESC);
 CREATE INDEX activities_role_timestamp_idx ON activities(role, timestamp DESC);
 CREATE INDEX specs_updated_at_idx ON specs(updated_at DESC);
 
-ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE password_reset_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE specs ENABLE ROW LEVEL SECURITY;`;
 
 export const API_ROUTES_SPECS: APIRouteSpec[] = [
-  // 1. Auth & POE
+  // 1. Supabase Auth operations
   {
     id: 'auth_register',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/register',
-    title: 'Customer/Admin Registration',
-    description: 'Registers a new user with password hashing (bcrypt salt=12), assigns default customer role, and issues initial JWT access & refresh tokens.',
+    path: 'supabase.auth.signUp',
+    title: 'Customer Registration',
+    description: 'Creates a Supabase Auth account. A database trigger creates its customer profile; email confirmation may be required before sign-in.',
     authRequired: false,
     requestBodyExample: {
       name: 'Elena Vance',
@@ -210,9 +201,9 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
     id: 'auth_login',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/login',
-    title: 'POE User Authentication',
-    description: 'Validates email/password credentials. If 2FA is active, returns a temporary session token for 2FA challenge. Otherwise issues access token.',
+    path: 'supabase.auth.signInWithPassword',
+    title: 'Password Sign In',
+    description: 'Authenticates with Supabase Auth. The app checks the server-managed profile and requires a native TOTP challenge when MFA is enabled.',
     authRequired: false,
     requestBodyExample: {
       email: 'admin@auraboutique.com',
@@ -237,9 +228,9 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
     id: 'auth_verify_2fa',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/verify-2fa',
-    title: 'Verify 2FA TOTP Code',
-    description: 'Verifies 6-digit Time-based One-Time Password (RFC 6238) and promotes temporary login session to full authenticated JWT.',
+    path: 'supabase.auth.mfa.challengeAndVerify',
+    title: 'Verify TOTP Challenge',
+    description: 'Verifies a six-digit code for the user’s enrolled Supabase TOTP factor and upgrades the session assurance level.',
     authRequired: false,
     requestBodyExample: {
       tempToken: 'tmp_sess_819238912',
@@ -261,9 +252,9 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
     id: 'auth_social_login',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/oauth/callback',
-    title: 'OAuth Social Login (Google/Facebook)',
-    description: 'Receives OAuth authorization code or ID token, checks/provisions user account, and returns authenticated JWT.',
+    path: 'supabase.auth.signInWithOAuth',
+    title: 'OAuth Sign In (Google/Facebook)',
+    description: 'Redirects to the configured Supabase OAuth provider. Configure provider credentials and redirect URLs in the Supabase dashboard.',
     authRequired: false,
     requestBodyExample: {
       provider: 'google',
@@ -286,9 +277,9 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
     id: 'auth_password_reset',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/password-reset',
-    title: 'Password Reset Request / Confirm',
-    description: 'Step 1 triggers a cryptographically signed reset token via email. Step 2 validates token and updates password_hash.',
+    path: 'supabase.auth.resetPasswordForEmail / updateUser',
+    title: 'Password Recovery',
+    description: 'Sends a Supabase Auth recovery email; the user sets a new password from the configured redirect page.',
     authRequired: false,
     requestBodyExample: {
       action: 'confirm',
@@ -305,14 +296,13 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
     id: 'auth_logout',
     category: 'auth',
     method: 'POST',
-    path: '/api/auth/logout',
-    title: 'User Logout & Token Revocation',
-    description: 'Revokes the active refresh token in the database and clears HttpOnly session cookies.',
+    path: 'supabase.auth.signOut',
+    title: 'Sign Out',
+    description: 'Signs out the current Supabase Auth session and clears the browser client session.',
     authRequired: true,
     responseStatus: 200,
     responseBodyExample: {
-      success: true,
-      message: 'Logged out successfully from POE system.'
+      error: null
     }
   },
 
@@ -719,18 +709,17 @@ export const API_ROUTES_SPECS: APIRouteSpec[] = [
 
 export const DATABASE_TABLES_INFO: DatabaseTable[] = [
   {
-    name: 'users',
-    description: 'Core customer & administrator identity table with POE authentication metadata, 2FA secret, and role credentials.',
+    name: 'profiles',
+    description: 'Application profile and authorization data linked to a Supabase Auth identity. Passwords and MFA factors are managed by Supabase Auth.',
     fields: [
-      { name: 'id', type: 'UUID', constraints: ['PRIMARY KEY', 'NOT NULL'], description: 'Unique user identifier', isPrimaryKey: true },
-      { name: 'name', type: 'VARCHAR(120)', constraints: ['NOT NULL'], description: 'Customer or administrator full name' },
-      { name: 'email', type: 'VARCHAR(255)', constraints: ['UNIQUE', 'NOT NULL'], description: 'User login email address' },
-      { name: 'password_hash', type: 'VARCHAR(255)', constraints: ['NOT NULL'], description: 'Bcrypt hashed password (cost factor 12)' },
-      { name: 'role', type: 'ENUM(\'admin\', \'customer\')', constraints: ['DEFAULT \'customer\''], description: 'Role-Based Access Control identifier' },
-      { name: 'two_factor_enabled', type: 'BOOLEAN', constraints: ['DEFAULT FALSE'], description: 'TOTP 2-Factor Authentication state' },
-      { name: 'two_factor_secret', type: 'VARCHAR(64)', constraints: ['NULLABLE'], description: 'Encrypted Base32 TOTP secret key' },
-      { name: 'oauth_provider', type: 'VARCHAR(50)', constraints: ['NULLABLE'], description: 'e.g. google, facebook, local' },
-      { name: 'created_at', type: 'TIMESTAMP', constraints: ['DEFAULT NOW()'], description: 'Account registration timestamp' }
+      { name: 'id', type: 'UUID', constraints: ['PRIMARY KEY', 'REFERENCES auth.users(id)', 'ON DELETE CASCADE'], description: 'Supabase Auth identity identifier', isPrimaryKey: true, isForeignKey: true, references: 'auth.users(id)' },
+      { name: 'name', type: 'TEXT', constraints: ['NOT NULL'], description: 'Customer or administrator full name' },
+      { name: 'email', type: 'TEXT', constraints: ['UNIQUE', 'NOT NULL'], description: 'User email address' },
+      { name: 'role', type: 'TEXT', constraints: ['DEFAULT customer'], description: 'Server-managed role: owner, admin, sales, customer, or pending' },
+      { name: 'status', type: 'TEXT', constraints: ['DEFAULT active'], description: 'Account status: active, awaiting_approval, or rejected' },
+      { name: 'mfa_enabled', type: 'BOOLEAN', constraints: ['DEFAULT FALSE'], description: 'Whether the account requires Supabase Auth MFA for protected requests' },
+      { name: 'legacy_user_id', type: 'TEXT', constraints: ['UNIQUE', 'NULLABLE'], description: 'Identifier linking a migrated legacy account' },
+      { name: 'created_at', type: 'TIMESTAMPTZ', constraints: ['DEFAULT NOW()'], description: 'Account profile creation timestamp' }
     ]
   },
   {
@@ -827,7 +816,7 @@ export const FOLDER_STRUCTURE_CODE = `aura-womens-apparel/
 │   │   │       └── analytics/       # Revenue & Conversion Dashboards
 │   │   ├── components/
 │   │   │   ├── common/              # Buttons, Modals, Badges, Loaders
-│   │   │   ├── auth/                # POE Modal, Social Login, 2FA Keypad
+│   │   │   ├── auth/                # Supabase Auth, OAuth, and MFA flows
 │   │   │   ├── catalog/             # Filter Sidebar, Product Card, Quick View
 │   │   │   ├── checkout/            # Stripe Element, PayPal Button, M-Pesa Prompt
 │   │   │   └── admin/               # Metric Cards, Recharts, Product Modal
@@ -850,7 +839,7 @@ export const FOLDER_STRUCTURE_CODE = `aura-womens-apparel/
     │   ├── middlewares/
     │   │   ├── authenticateJWT.ts   # Bearer token validation & decode
     │   │   ├── requireRole.ts       # RBAC ('admin' | 'customer') guard
-    │   │   ├── rateLimiter.ts       # POE brute-force defense (express-rate-limit)
+    │   │   ├── rateLimiter.ts       # API request throttling
     │   │   ├── validateSchema.ts    # Zod / Joi payload validation
     │   │   └── errorHandler.ts      # Global centralized error handler
     │   ├── models/                  # Supabase Postgres row types and data access

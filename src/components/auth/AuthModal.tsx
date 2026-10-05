@@ -33,16 +33,17 @@ export const AuthModal: React.FC = () => {
     tempLoginUser,
     decodedToken,
     showNotification,
-    currentUser
+    currentUser,
+    requestPasswordReset,
   } = useStore();
 
   // Form states
-  const [email, setEmail] = useState('sophia.laurent@example.com');
-  const [password, setPassword] = useState('SecurePass2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [resetEmail, setResetEmail] = useState('');
-  const [resetStep, setResetStep] = useState<'request' | 'sent' | 'done'>('request');
+  const [resetStep, setResetStep] = useState<'request' | 'sent'>('request');
   const [copiedKey, setCopiedKey] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -71,14 +72,13 @@ export const AuthModal: React.FC = () => {
     verify2FA(totpCode);
   };
 
-  const handlePasswordReset = (e: React.FormEvent) => {
+  const handlePasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail) {
       showNotification('Please enter your recovery email', 'error');
       return;
     }
-    setResetStep('sent');
-    showNotification('Password reset link and cryptographic token generated!', 'success');
+    if (await requestPasswordReset(resetEmail)) setResetStep('sent');
   };
 
   return (
@@ -114,7 +114,7 @@ export const AuthModal: React.FC = () => {
             {authStep === 'login' && 'Enter your credentials or use social single sign-on.'}
             {authStep === 'register' && 'Join Modest & Stylish by Ohemaaba for exclusive pieces & fast checkout.'}
             {authStep === '2fa' && 'Enter the 6-digit TOTP code from your authenticator app.'}
-            {authStep === 'forgot' && 'We will send a cryptographically signed reset token.'}
+            {authStep === 'forgot' && 'Supabase Auth will email a password reset link.'}
             {authStep === 'jwt-inspector' && 'Real-time JSON Web Token validation & payload inspection.'}
           </p>
 
@@ -272,14 +272,14 @@ export const AuthModal: React.FC = () => {
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:outline-none bg-white"
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Bcrypt salt round = 12 applied on backend.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Passwords are securely managed by Supabase Auth.</p>
               </div>
 
               <button
                 type="submit"
                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition shadow-sm"
               >
-                Create Account &amp; Issue JWT
+                Create Account
               </button>
 
               <div className="text-center pt-1 text-xs text-slate-500">
@@ -303,7 +303,7 @@ export const AuthModal: React.FC = () => {
                 <div>
                   <p className="font-semibold">Two-Factor Authentication Enforced</p>
                   <p className="mt-0.5 text-indigo-800">
-                    Account for <strong className="font-mono">{tempLoginUser?.email}</strong> is protected with TOTP RFC 6238.
+                  Account for <strong className="font-mono">{tempLoginUser?.email}</strong> is protected with Supabase Auth TOTP MFA.
                   </p>
                 </div>
               </div>
@@ -318,6 +318,8 @@ export const AuthModal: React.FC = () => {
                     type="text"
                     maxLength={6}
                     required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
                     placeholder="123456"
@@ -326,14 +328,7 @@ export const AuthModal: React.FC = () => {
                   />
                 </div>
                 <div className="flex justify-between items-center mt-1 text-[11px] text-slate-500">
-                  <span>Demo Code: Any 6 digits (e.g. 123456)</span>
-                  <button
-                    type="button"
-                    onClick={() => setTotpCode('849201')}
-                    className="text-indigo-600 underline font-mono font-medium"
-                  >
-                    Auto-Fill (849201)
-                  </button>
+                  <span>Enter the current code from your authenticator app.</span>
                 </div>
               </div>
 
@@ -392,9 +387,9 @@ export const AuthModal: React.FC = () => {
                     <CheckCircle className="w-6 h-6" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-emerald-950">Reset Token Dispatched</h3>
+                    <h3 className="text-sm font-semibold text-emerald-950">Check your email</h3>
                     <p className="text-xs text-emerald-800 mt-1">
-                      A single-use HMAC-SHA256 password reset token has been dispatched to <strong>{resetEmail}</strong> (valid for 15 minutes).
+                      If an account exists for <strong>{resetEmail}</strong>, Supabase Auth will send a password reset link.
                     </p>
                   </div>
                   <button
@@ -456,7 +451,7 @@ export const AuthModal: React.FC = () => {
                   <div>
                     <div className="flex justify-between items-center">
                       <span className="text-[11px] font-mono uppercase font-bold text-sky-400">
-                        SIGNATURE: HMAC-SHA256
+                        SIGNATURE: SUPABASE AUTH JWT
                       </span>
                       <button
                         onClick={() => {

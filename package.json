@@ -11,7 +11,8 @@
     "lint": "tsc --noEmit",
     "seed-system-admin": "tsx --env-file=.env backend/auth/seed-system-admin.ts",
     "provision-account": "tsx --env-file=.env backend/auth/provision-account.ts",
-    "reassign-role": "tsx --env-file=.env backend/auth/reassign-role.ts"
+    "reassign-role": "tsx --env-file=.env backend/auth/reassign-role.ts",
+    "migrate-auth-users": "tsx --env-file=.env backend/auth/migrate-users-to-supabase-auth.ts"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",

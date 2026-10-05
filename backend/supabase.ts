@@ -15,6 +15,17 @@ export interface UserRecord {
   created_at: string;
 }
 
+export interface ProfileRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  mfa_enabled: boolean;
+  legacy_user_id: string | null;
+  created_at: string;
+}
+
 interface ActivityRecord {
   id: string;
   user: string;
@@ -43,6 +54,16 @@ interface PasswordResetRecord {
 export interface Database {
   public: {
     Tables: {
+      profiles: {
+        Row: ProfileRecord;
+        Insert: Omit<ProfileRecord, 'created_at' | 'mfa_enabled' | 'legacy_user_id'> & {
+          created_at?: string;
+          mfa_enabled?: boolean;
+          legacy_user_id?: string | null;
+        };
+        Update: Partial<Omit<ProfileRecord, 'id' | 'created_at'>>;
+        Relationships: [];
+      };
       users: {
         Row: UserRecord;
         Insert: Omit<UserRecord, 'id' | 'created_at'> & { id?: string; created_at?: string };

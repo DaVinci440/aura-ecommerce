@@ -33,12 +33,13 @@ export const POEModal: React.FC = () => {
     tempLoginUser,
     decodedToken,
     showNotification,
-    currentUser
+    currentUser,
+    requestPasswordReset
   } = useStore();
 
   // Form states
-  const [email, setEmail] = useState('sophia.laurent@example.com');
-  const [password, setPassword] = useState('SecurePass2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [resetEmail, setResetEmail] = useState('');
@@ -71,14 +72,13 @@ export const POEModal: React.FC = () => {
     verify2FA(totpCode);
   };
 
-  const handlePasswordReset = (e: React.FormEvent) => {
+  const handlePasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail) {
       showNotification('Please enter your recovery email', 'error');
       return;
     }
-    setResetStep('sent');
-    showNotification('Password reset link and cryptographic token generated!', 'success');
+    if (await requestPasswordReset(resetEmail)) setResetStep('sent');
   };
 
   return (
@@ -114,7 +114,7 @@ export const POEModal: React.FC = () => {
             {poeStep === 'login' && 'Enter your credentials or use social single sign-on.'}
             {poeStep === 'register' && 'Join Modest & Stylish by Ohemaaba for exclusive pieces & fast checkout.'}
             {poeStep === '2fa' && 'Enter the 6-digit TOTP code from your authenticator app.'}
-            {poeStep === 'forgot' && 'We will send a cryptographically signed reset token.'}
+            {poeStep === 'forgot' && 'We will send a password recovery link from Supabase Auth.'}
             {poeStep === 'jwt-inspector' && 'Real-time JSON Web Token validation & payload inspection.'}
           </p>
 
@@ -272,14 +272,14 @@ export const POEModal: React.FC = () => {
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:outline-none bg-white"
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Bcrypt salt round = 12 applied on backend.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Your password is managed securely by Supabase Auth.</p>
               </div>
 
               <button
                 type="submit"
                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition shadow-sm"
               >
-                Create Account &amp; Issue JWT
+                Create Account
               </button>
 
               <div className="text-center pt-1 text-xs text-slate-500">
@@ -326,14 +326,7 @@ export const POEModal: React.FC = () => {
                   />
                 </div>
                 <div className="flex justify-between items-center mt-1 text-[11px] text-slate-500">
-                  <span>Demo Code: Any 6 digits (e.g. 123456)</span>
-                  <button
-                    type="button"
-                    onClick={() => setTotpCode('849201')}
-                    className="text-indigo-600 underline font-mono font-medium"
-                  >
-                    Auto-Fill (849201)
-                  </button>
+                  <span>Enter the current code from your authenticator app.</span>
                 </div>
               </div>
 
@@ -392,9 +385,9 @@ export const POEModal: React.FC = () => {
                     <CheckCircle className="w-6 h-6" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-emerald-950">Reset Token Dispatched</h3>
+                    <h3 className="text-sm font-semibold text-emerald-950">Check your email</h3>
                     <p className="text-xs text-emerald-800 mt-1">
-                      A single-use HMAC-SHA256 password reset token has been dispatched to <strong>{resetEmail}</strong> (valid for 15 minutes).
+                      If an account exists for <strong>{resetEmail}</strong>, Supabase Auth will send a password recovery link.
                     </p>
                   </div>
                   <button
@@ -456,7 +449,7 @@ export const POEModal: React.FC = () => {
                   <div>
                     <div className="flex justify-between items-center">
                       <span className="text-[11px] font-mono uppercase font-bold text-sky-400">
-                        SIGNATURE: HMAC-SHA256
+                        SIGNATURE: SUPABASE AUTH JWT
                       </span>
                       <button
                         onClick={() => {
