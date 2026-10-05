@@ -1,2 +1,3 @@
 # aura-ecommerce
-POS for Modest and Stylish 
+
+POS for Modest and Stylish
