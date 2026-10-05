@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
+    "@supabase/server": "^1.9.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.117.2",
     "bcryptjs": "^2.4.3",
