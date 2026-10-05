@@ -62,18 +62,26 @@ async function findUserByEmail(email: string) {
 async function createUser(values: {
   name: string;
   email: string;
-  password: string;
+  password?: string;  // optional — omit to send a Supabase invite instead
   role: UserRole;
   status?: UserStatus;
 }) {
   const supabase = getSupabaseClient();
   const email = values.email.trim().toLowerCase();
-  const { data, error } = await supabase.auth.admin.createUser({
-    email,
-    password: values.password,
-    email_confirm: true,
-    user_metadata: { name: values.name.trim() },
-  });
+
+  // When no password is supplied (admin-created accounts), send a Supabase
+  // invite so the user sets their own password via the emailed link.
+  // When a password IS supplied (seed/provision scripts), set it directly.
+  const { data, error } = values.password
+    ? await supabase.auth.admin.createUser({
+        email,
+        password: values.password,
+        email_confirm: true,
+        user_metadata: { name: values.name.trim() },
+      })
+    : await supabase.auth.admin.inviteUserByEmail(email, {
+        data: { name: values.name.trim() },
+      });
   if (error) throw error;
   if (!data.user) throw new Error('Supabase Auth did not return the created user');
 
@@ -249,17 +257,23 @@ export async function registerOwnerAccount(req: Request, res: Response) {
       password?: string;
       role?: 'sales' | 'customer';
     };
-    if (!name?.trim() || !email?.trim() || !validatePassword(password) || (role !== 'sales' && role !== 'customer')) {
-      return res.status(400).json({ error: 'Name, email, role, and a password of 8 to 128 characters are required' });
+    // No password field — admin supplies name, email and role only.
+    // Supabase sends the new user an invite email so they set their own password.
+    if (!name?.trim() || !email?.trim() || (role !== 'sales' && role !== 'customer')) {
+      return res.status(400).json({ error: 'Name, email and role are required' });
     }
     const normalizedEmail = email.trim().toLowerCase();
     if (await findUserByEmail(normalizedEmail)) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
-    const user = await createUser({ name: name.trim(), email: normalizedEmail, password, role });
+    // No password passed — createUser uses inviteUserByEmail instead.
+    const user = await createUser({ name: name.trim(), email: normalizedEmail, role });
     const actor = (req as AuthenticatedRequest).user;
-    if (actor) await recordPrivilegedActivity(actor, `created ${role} account ${normalizedEmail}`);
-    return res.status(201).json({ message: 'Account created successfully.', user: publicUser(user) });
+    if (actor) await recordPrivilegedActivity(actor, `invited ${role} account ${normalizedEmail}`);
+    return res.status(201).json({
+      message: `Invite sent to ${normalizedEmail}. They will receive an email to set their own password.`,
+      user: publicUser(user),
+    });
   } catch (error) {
     if (isUniqueViolation(error)) return res.status(409).json({ error: 'An account with this email already exists' });
     console.error('Account creation error:', error);
