@@ -115,7 +115,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       supabase.auth.getUser(token),
       supabase.auth.getClaims(token),
     ]);
-    if (authError || claimsError || !authData.user || !claimsData.claims) {
+    if (authError || claimsError || !authData.user || !claimsData || !claimsData.claims) {
       return res.status(401).json({ error: 'Invalid or expired Supabase session' });
     }
 
