@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import express, { NextFunction, Request, Response } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
-import { generateSecret, verifySync } from 'otplib';
+import { authenticator } from 'otplib';
 import { connectAuthDatabase, getSupabaseClient, type UserRecord, type UserRole } from '../supabase';
 
 export type { UserRole } from '../supabase';
@@ -46,6 +46,12 @@ function getJwtSecret() {
 
 function validatePassword(password: unknown): password is string {
   return typeof password === 'string' && password.length >= 8 && password.length <= 128;
+}
+
+function asSingleString(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'string') return value[0];
+  return undefined;
 }
 
 function isUniqueViolation(error: unknown) {
@@ -290,7 +296,7 @@ authRouter.post('/verify-2fa', async (req, res) => {
   try {
     await connectAuthDatabase();
     const user = await findUserById(payload.sub);
-    if (!user?.two_factor_enabled || !user.two_factor_secret || !verifySync({ token: verificationCode, secret: user.two_factor_secret })) {
+    if (!user?.two_factor_enabled || !user.two_factor_secret || !authenticator.verify({ token: verificationCode, secret: user.two_factor_secret })) {
       return res.status(401).json({ error: 'Invalid authentication code' });
     }
     return res.json({ token: issueAccessToken(user), user: publicUser(user) });
@@ -503,13 +509,15 @@ authRouter.get('/pending-accounts', requireAuth, requireAnyRole('admin', 'owner'
 authRouter.put('/pending-accounts/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
-    const role = req.body?.role;
+    const role = asSingleString(req.body?.role);
+    const userId = asSingleString(req.params.id);
     if (role !== 'admin' && role !== 'sales') return res.status(400).json({ error: 'Approved role must be admin or sales' });
+    if (!userId) return res.status(400).json({ error: 'Pending account ID is required' });
     const actor = (req as AuthenticatedRequest).user;
     if (actor?.role === 'owner' && role !== 'sales') {
       return res.status(403).json({ error: 'Owner accounts may only approve sales-person accounts' });
     }
-    const user = await approvePendingUser(req.params.id, role);
+    const user = await approvePendingUser(userId, role);
     if (!user) return res.status(404).json({ error: 'Pending account not found' });
     if (actor) await recordPrivilegedActivity(actor, `approved ${user.email} as ${role}`);
     return res.json({ message: 'Account approved', user: publicUser(user) });
@@ -522,9 +530,11 @@ authRouter.put('/pending-accounts/:id/approve', requireAuth, requireAnyRole('adm
 authRouter.delete('/pending-accounts/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
-    if (!await deletePendingUser(req.params.id)) return res.status(404).json({ error: 'Pending account not found' });
+    const userId = asSingleString(req.params.id);
+    if (!userId) return res.status(400).json({ error: 'Pending account ID is required' });
+    if (!await deletePendingUser(userId)) return res.status(404).json({ error: 'Pending account not found' });
     const actor = (req as AuthenticatedRequest).user;
-    if (actor) await recordPrivilegedActivity(actor, `rejected pending account ${req.params.id}`);
+    if (actor) await recordPrivilegedActivity(actor, `rejected pending account ${userId}`);
     return res.json({ message: 'Account request rejected' });
   } catch (error) {
     console.error('Pending account rejection error:', error);
@@ -551,12 +561,14 @@ authRouter.get('/users', requireAuth, requireAdminAccess, async (_req, res) => {
 authRouter.delete('/users/:id', requireAuth, requireAdminAccess, async (req, res) => {
   try {
     await connectAuthDatabase();
-    const target = await findUserById(req.params.id);
+    const userId = asSingleString(req.params.id);
+    if (!userId) return res.status(400).json({ error: 'User ID is required' });
+    const target = await findUserById(userId);
     if (!target) return res.status(404).json({ error: 'Account not found' });
     if (target.role === 'owner') {
       return res.status(403).json({ error: 'The owner account cannot be deleted through this endpoint' });
     }
-    const { error } = await getSupabaseClient().from('users').delete().eq('id', req.params.id);
+    const { error } = await getSupabaseClient().from('users').delete().eq('id', userId);
     if (error) throw error;
     const actor = (req as AuthenticatedRequest).user;
     if (actor) await recordPrivilegedActivity(actor, `deleted account ${target.email} (role: ${target.role})`);
@@ -580,13 +592,15 @@ pendingAccountsRouter.get('/pending', requireAuth, requireAnyRole('admin', 'owne
 pendingAccountsRouter.patch('/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
-    const role = req.body?.role;
+    const role = asSingleString(req.body?.role);
+    const userId = asSingleString(req.params.id);
     if (role !== 'admin' && role !== 'sales') return res.status(400).json({ error: 'Approved role must be admin or sales' });
+    if (!userId) return res.status(400).json({ error: 'Pending account ID is required' });
     const actor = (req as AuthenticatedRequest).user;
     if (actor?.role === 'owner' && role !== 'sales') {
       return res.status(403).json({ error: 'Owner accounts may only approve sales-person accounts' });
     }
-    const user = await approvePendingUser(req.params.id, role);
+    const user = await approvePendingUser(userId, role);
     if (!user) return res.status(404).json({ error: 'Pending account not found' });
     return res.json({ message: 'Account approved', user: publicUser(user) });
   } catch (error) {
@@ -598,7 +612,9 @@ pendingAccountsRouter.patch('/:id/approve', requireAuth, requireAnyRole('admin',
 pendingAccountsRouter.delete('/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
-    if (!await deletePendingUser(req.params.id)) return res.status(404).json({ error: 'Pending account not found' });
+    const userId = asSingleString(req.params.id);
+    if (!userId) return res.status(400).json({ error: 'Pending account ID is required' });
+    if (!await deletePendingUser(userId)) return res.status(404).json({ error: 'Pending account not found' });
     return res.json({ message: 'Account request rejected' });
   } catch (error) {
     console.error('Pending account rejection error:', error);
@@ -607,7 +623,7 @@ pendingAccountsRouter.delete('/:id', requireAuth, requireAnyRole('admin', 'owner
 });
 
 export function generateTwoFactorSecret() {
-  return generateSecret();
+  return authenticator.generateSecret();
 }
 
 export function createResetId() {
