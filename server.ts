@@ -7,6 +7,7 @@ import { authRouter, pendingAccountsRouter, registerSalesAccount, registerOwnerA
 import { activityRouter } from "./backend/activity/activity";
 import { specsRouter } from "./backend/specs/specs";
 import { getSupabaseClient } from "./backend/supabase";
+import { storeRouter } from "./backend/store/store";
 
 dotenv.config();
 
@@ -54,6 +55,7 @@ async function startServer() {
   app.use("/api/users", pendingAccountsRouter);
   app.use("/api/activity", activityRouter);
   app.use("/api/specs", specsRouter);
+  app.use("/api/store", storeRouter);
   app.post("/api/sales/register", registerSalesAccount);
   app.post("/api/owner/register", registerOwnerBootstrap);
   app.post("/api/admin/create-account", requireAuth, requireRole('admin'), registerOwnerAccount);

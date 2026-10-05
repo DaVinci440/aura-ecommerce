@@ -7,7 +7,7 @@ import {
 import { INITIAL_USERS, INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_ORDERS } from "../data/mockData";
 import { getBrowserSupabaseClient } from "../lib/supabase";
 
-export type ViewMode = "store" | "profile" | "admin" | "owner-dashboard" | "sales-dashboard" | "specs";
+export type ViewMode = "store" | "profile" | "admin" | "owner-dashboard" | "sales-dashboard" | "pos" | "specs";
 type AuthStep = "login" | "register" | "2fa" | "forgot" | "jwt-inspector";
 type PoeStep = AuthStep;
 type NotificationType = "success" | "error" | "info";
@@ -100,6 +100,7 @@ interface StoreContextType {
 
   // Catalog / filters
   products: Product[];
+  refreshProducts: () => Promise<void>;
   selectedCategory: ProductCategory | "all";
   setSelectedCategory: (category: ProductCategory | "all") => void;
   selectedSizes: ProductSize[];
@@ -138,8 +139,9 @@ interface StoreContextType {
     paymentMethod: PaymentMethod;
     shippingAddress: Order["shippingAddress"];
     paymentDetails?: Order["paymentDetails"];
-  }) => Order;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  }) => Promise<Order>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  createPOSOrder: (details: { customerName: string; customerEmail: string; paymentMethod: PaymentMethod; paymentDetails?: Order["paymentDetails"]; items: CartItem[] }) => Promise<Order>;
 
   // AI stylist chat
   chatMessages: ChatMessage[];
@@ -288,6 +290,29 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
 
   // --- Catalog state ---------------------------------------------------------
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+
+  const apiHeaders = useCallback((): HeadersInit => token ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : { "Content-Type": "application/json" }, [token]);
+
+  const refreshProducts = useCallback(async () => {
+    try {
+      const response = await fetch("/api/store/products");
+      if (!response.ok) throw new Error("Product service unavailable");
+      const data = await response.json();
+      if (Array.isArray(data.products) && data.products.length) setProducts(data.products);
+    } catch (error) {
+      console.warn("Using local catalog fallback:", error);
+    }
+  }, []);
+
+  const refreshOrders = useCallback(async () => {
+    if (!token || !currentUser) return;
+    try {
+      const response = await fetch("/api/store/orders", { headers: apiHeaders() });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+    } catch (error) { console.warn("Could not refresh orders:", error); }
+  }, [token, currentUser, apiHeaders]);
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory | "all">("all");
   const [selectedSizes, setSelectedSizes] = useState<ProductSize[]>([]);
   const [selectedColors, setSelectedColors] = useState<ProductColor[]>([]);
@@ -314,6 +339,18 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
 
   // --- Orders ---------------------------------------------------------------
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
+
+  useEffect(() => { refreshProducts(); }, [refreshProducts]);
+  useEffect(() => { refreshOrders(); }, [refreshOrders]);
+
+  useEffect(() => {
+    const client = getBrowserSupabaseClient();
+    const channel = client.channel("aura-store-sync")
+      .on("postgres_changes", { event: "*", schema: "public", table: "products" }, () => refreshProducts())
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => refreshOrders())
+      .subscribe();
+    return () => { client.removeChannel(channel); };
+  }, [refreshProducts, refreshOrders]);
 
   // --- AI stylist chat ---------------------------------------------------------
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -680,24 +717,25 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
   // Catalog / cart / wishlist / orders / reviews
   // =====================================================================
 
-  const addProduct = useCallback((product: Omit<Product, "id" | "rating" | "reviewsCount" | "createdAt">) => {
-    const newProduct: Product = {
-      ...product,
-      id: `prod_${Date.now()}`,
-      rating: 0,
-      reviewsCount: 0,
-      createdAt: new Date().toISOString(),
-    };
-    setProducts(prev => [newProduct, ...prev]);
-  }, []);
+  const addProduct = useCallback(async (product: Omit<Product, "id" | "rating" | "reviewsCount" | "createdAt">) => {
+    const response = await fetch("/api/store/products", { method: "POST", headers: apiHeaders(), body: JSON.stringify(product) });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not create product");
+    const data = await response.json();
+    setProducts(prev => [data.product, ...prev.filter(p => p.id !== data.product.id)]);
+  }, [apiHeaders]);
 
-  const updateProduct = useCallback((id: string, updates: Partial<Product>) => {
-    setProducts(prev => prev.map(p => (p.id === id ? { ...p, ...updates } : p)));
-  }, []);
+  const updateProduct = useCallback(async (id: string, updates: Partial<Product>) => {
+    const response = await fetch(`/api/store/products/${id}`, { method: "PUT", headers: apiHeaders(), body: JSON.stringify(updates) });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not update product");
+    const data = await response.json();
+    setProducts(prev => prev.map(p => p.id === id ? data.product : p));
+  }, [apiHeaders]);
 
-  const deleteProduct = useCallback((id: string) => {
+  const deleteProduct = useCallback(async (id: string) => {
+    const response = await fetch(`/api/store/products/${id}`, { method: "DELETE", headers: apiHeaders() });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not delete product");
     setProducts(prev => prev.filter(p => p.id !== id));
-  }, []);
+  }, [apiHeaders]);
 
   const addReview = useCallback((productId: string, rating: number, comment: string) => {
     const review: ProductReview = {
@@ -746,52 +784,47 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
     setWishlist(prev => (prev.includes(productId) ? prev.filter(id => id !== productId) : [...prev, productId]));
   }, []);
 
-  const createOrder = useCallback((details: {
+  const createOrder = useCallback(async (details: {
     paymentMethod: PaymentMethod;
     shippingAddress: Order["shippingAddress"];
     paymentDetails?: Order["paymentDetails"];
-  }): Order => {
+  }): Promise<Order> => {
     const shipping = cartSubtotal >= 150 ? 0 : 15;
-    const tax = Number((cartSubtotal * 0.08).toFixed(2));
-    const total = Number((cartSubtotal + shipping + tax).toFixed(2));
-    const now = new Date().toISOString();
-    const order: Order = {
-      id: `ord_${Date.now()}`,
-      userId: currentUser?.id || "guest",
-      customerName: details.shippingAddress.fullName,
-      customerEmail: currentUser?.email || "guest@example.com",
-      items: cart.map(item => ({
-        id: `${item.id}_line`,
-        orderId: "",
-        productId: item.productId,
-        productName: item.product.name,
-        productImage: item.product.imageUrl,
-        size: item.size,
-        color: item.color,
-        quantity: item.quantity,
-        price: item.price,
-      })),
-      subtotal: cartSubtotal,
-      shipping,
-      tax,
-      discount: 0,
-      total,
-      status: "pending",
-      paymentMethod: details.paymentMethod,
-      paymentDetails: details.paymentDetails,
-      shippingAddress: details.shippingAddress,
-      createdAt: now,
-      updatedAt: now,
-    };
-    order.items = order.items.map(item => ({ ...item, orderId: order.id }));
-    setOrders(prev => [order, ...prev]);
+    const response = await fetch("/api/store/orders", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        channel: "online", customerName: details.shippingAddress.fullName, customerEmail: currentUser?.email || "guest@example.com",
+        items: cart.map(item => ({ productId: item.productId, size: item.size, color: item.color, quantity: item.quantity })),
+        shipping, taxRate: 0.08, discount: 0, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, shippingAddress: details.shippingAddress
+      })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not complete order");
+    const data = await response.json();
+    setOrders(prev => [data.order, ...prev.filter(o => o.id !== data.order.id)]);
     setCart([]);
-    return order;
-  }, [cart, cartSubtotal, currentUser]);
+    await refreshProducts();
+    return data.order;
+  }, [cart, cartSubtotal, currentUser, apiHeaders, refreshProducts]);
 
-  const updateOrderStatus = useCallback((orderId: string, status: OrderStatus) => {
-    setOrders(prev => prev.map(o => (o.id === orderId ? { ...o, status, updatedAt: new Date().toISOString() } : o)));
-  }, []);
+  const updateOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
+    const response = await fetch(`/api/store/orders/${orderId}/status`, { method: "PATCH", headers: apiHeaders(), body: JSON.stringify({ status }) });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not update order");
+    const data = await response.json();
+    setOrders(prev => prev.map(o => o.id === orderId ? data.order : o));
+  }, [apiHeaders]);
+
+  const createPOSOrder = useCallback(async (details: { customerName: string; customerEmail: string; paymentMethod: PaymentMethod; paymentDetails?: Order["paymentDetails"]; items: CartItem[] }): Promise<Order> => {
+    const response = await fetch("/api/store/orders", {
+      method: "POST", headers: apiHeaders(),
+      body: JSON.stringify({ channel: "pos", customerName: details.customerName, customerEmail: details.customerEmail, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, items: details.items.map(i => ({ productId: i.productId, size: i.size, color: i.color, quantity: i.quantity })), shipping: 0, taxRate: 0.08, discount: 0, shippingAddress: {} })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "Could not complete POS sale");
+    const data = await response.json();
+    setOrders(prev => [data.order, ...prev.filter(o => o.id !== data.order.id)]);
+    await refreshProducts();
+    return data.order;
+  }, [apiHeaders, refreshProducts]);
 
   // =====================================================================
   // AI stylist chat — calls the real /api/chat endpoint (backend/server.ts)
@@ -895,14 +928,14 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
     isPOEModalOpen, setIsPOEModalOpen, poeStep, setPOEStep,
     isCartOpen, setIsCartOpen, isCheckoutOpen, setIsCheckoutOpen,
     isChatOpen, setIsChatOpen, selectedProductId, setSelectedProductId,
-    products, selectedCategory, setSelectedCategory,
+    products, refreshProducts, selectedCategory, setSelectedCategory,
     selectedSizes, toggleSizeFilter, selectedColors, toggleColorFilter,
     priceRange, setPriceRange, searchQuery, setSearchQuery, sortBy, setSortBy,
     addProduct, updateProduct, deleteProduct,
     reviews, addReview,
     cart, addToCart, removeFromCart, updateCartQuantity, cartCount, cartSubtotal,
     wishlist, toggleWishlist,
-    orders, createOrder, updateOrderStatus,
+    orders, createOrder, updateOrderStatus, createPOSOrder,
     chatMessages, chatLoading, chatModel, setChatModel,
     useSearchGrounding, setUseSearchGrounding, chatPersona, setChatPersona,
     sendChatMessage, clearChat, askStylistAboutProduct,

@@ -10,6 +10,7 @@ import { CustomerProfile } from './components/profile/CustomerProfile';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { OwnerDashboard } from './components/owner/OwnerDashboard';
 import { SalesDashboard } from './components/sales/SalesDashboard';
+import { POSDashboard } from './components/sales/POSDashboard';
 import { SpecsHub } from './components/specs/SpecsHub';
 import { AuthModal } from './components/auth/AuthModal';
 import { RoleAuthPage } from './components/auth/RoleAuthPage';
@@ -27,7 +28,7 @@ const MainContent: React.FC = () => {
     if (viewMode === 'owner-dashboard' && currentUser?.role !== 'owner') {
       setViewMode('store');
     }
-    if (viewMode === 'sales-dashboard' && currentUser?.role !== 'sales') {
+    if ((viewMode === 'sales-dashboard' || viewMode === 'pos') && !['sales','admin','owner'].includes(currentUser?.role || '')) {
       setViewMode('store');
     }
     if (viewMode === 'specs' && currentUser?.role !== 'admin') {
@@ -92,6 +93,12 @@ const MainContent: React.FC = () => {
         {viewMode === 'specs' && currentUser?.role === 'admin' && (
           <div className="animate-in fade-in duration-150">
             <SpecsHub />
+          </div>
+        )}
+
+        {viewMode === 'pos' && ['sales','admin','owner'].includes(currentUser?.role || '') && (
+          <div className="animate-in fade-in duration-150">
+            <POSDashboard />
           </div>
         )}
       </main>

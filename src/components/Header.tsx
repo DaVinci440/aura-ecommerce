@@ -183,6 +183,18 @@ export const Header: React.FC = () => {
                 </button>
               )}
 
+              {['sales','admin','owner'].includes(currentUser?.role || '') && (
+                <button
+                  id="nav-pos-btn"
+                  onClick={() => setViewMode('pos')}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center space-x-1.5 ${viewMode === 'pos' ? 'text-white bg-indigo-600 shadow-xs' : 'text-indigo-900 hover:text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200'}`}
+                  title="Store point of sale"
+                >
+                  <ShoppingBag className="w-4 h-4 text-indigo-600" />
+                  <span>Store POS</span>
+                </button>
+              )}
+
               {currentUser?.role === 'sales' && (
                 <button
                   id="nav-sales-dashboard-btn"

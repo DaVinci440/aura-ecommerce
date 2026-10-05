@@ -55,12 +55,12 @@ export const CheckoutModal: React.FC = () => {
   const tax = Number((cartSubtotal * 0.08).toFixed(2));
   const total = Number((cartSubtotal + shippingCost + tax).toFixed(2));
 
-  const handlePlaceOrder = (e: React.FormEvent) => {
+  const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsProcessing(true);
 
-    setTimeout(() => {
-      const order = createOrder({
+    try {
+      const order = await createOrder({
         paymentMethod,
         shippingAddress: {
           fullName,
@@ -94,7 +94,10 @@ export const CheckoutModal: React.FC = () => {
       }
 
       showNotification(`Order ${order.id} confirmed! Payment processed via ${paymentMethod.toUpperCase()}`, 'success');
-    }, 1200);
+    } catch (error) {
+      setIsProcessing(false);
+      showNotification(error instanceof Error ? error.message : 'Could not complete your order.', 'error');
+    }
   };
 
   return (

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "server": "tsx --env-file=.env server.ts",
+    "seed-store": "tsx --env-file=.env backend/store/seed-store.ts",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",

@@ -61,7 +61,7 @@ export interface CartItem {
 
 export type OrderStatus = 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
 
-export type PaymentMethod = 'stripe' | 'paypal' | 'mobile_money';
+export type PaymentMethod = 'stripe' | 'paypal' | 'mobile_money' | 'cash' | 'card';
 
 export interface OrderItem {
   id: string;
@@ -76,6 +76,7 @@ export interface OrderItem {
 }
 
 export interface Order {
+  channel?: 'online' | 'pos';
   id: string;
   userId: string;
   customerName: string;
