@@ -304,7 +304,7 @@ export const Header: React.FC = () => {
                       {currentUser.name.charAt(0)}
                     </div>
                   )}
-                  <span className="text-xs font-medium text-slate-800 hidden sm:inline max-w-[100px] truncate">
+                  <span className="text-xs font-medium text-slate-800 hidden sm:inline max-w-25 truncate">
                     {currentUser.name.split(' ')[0]}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
