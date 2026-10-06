@@ -252,6 +252,11 @@ ${JSON.stringify(context).slice(0, 30000)}`;
     });
     app.use(vite.middlewares);
   } else {
+    const websiteDistPath = path.join(process.cwd(), 'website', 'dist');
+    app.use('/shop', express.static(websiteDistPath));
+    app.get(['/shop', '/shop/*'], (_req, res) => {
+      res.sendFile(path.join(websiteDistPath, 'index.html'));
+    });
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (req, res) => {

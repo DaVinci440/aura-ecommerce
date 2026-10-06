@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:website": "vite --config website/vite.config.ts",
     "server": "tsx --env-file=.env server.ts",
     "seed-store": "tsx --env-file=.env backend/store/seed-store.ts",
     "build": "vite build",
+    "build:website": "vite build --config website/vite.config.ts",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "seed-system-admin": "tsx --env-file=.env backend/auth/seed-system-admin.ts",

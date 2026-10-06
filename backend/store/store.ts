@@ -86,10 +86,10 @@ storeRouter.get('/payments/paystack/callback',async(req,res)=>{
     const details={...order.payment_details,provider:'paystack',status:'success',reference,channel:payment.channel,paid_at:payment.paid_at};
     const {error:updateError}=await sb.from('orders').update({status:'paid',payment_details:details,updated_at:new Date().toISOString()}).eq('id',orderId);
     if(updateError) throw updateError;
-    res.redirect(`${process.env.APP_URL}/?payment=success&order=${encodeURIComponent(orderId)}`);
+    res.redirect(`${process.env.APP_URL!.replace(/\/$/, '')}/shop/?payment=success&order=${encodeURIComponent(orderId)}`);
   } catch(e:any) {
     console.error('Paystack callback verification failed:',e.message);
-    res.redirect(`${process.env.APP_URL}/?payment=failed`);
+    res.redirect(`${process.env.APP_URL!.replace(/\/$/, '')}/shop/?payment=failed`);
   }
 });
 

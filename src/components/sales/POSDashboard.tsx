@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Barcode, CheckCircle2, CreditCard, Minus, Plus, Search, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
+import { Barcode, CheckCircle2, CreditCard, ExternalLink, Minus, Plus, Search, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { CartItem, PaymentMethod, Product, ProductColor, ProductSize } from '../../types';
 import { formatPrice } from '../../utils/currency';
@@ -59,7 +59,7 @@ export const POSDashboard: React.FC = () => {
   return <div className="max-w-375 mx-auto px-4 sm:px-6 lg:px-8 py-6">
     <div className="bg-slate-950 text-white rounded-2xl p-5 mb-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
       <div><p className="text-xs uppercase tracking-[0.2em] text-indigo-300 font-semibold">Store front POS</p><h1 className="text-2xl sm:text-3xl font-serif font-bold mt-1">Point of Sale</h1><p className="text-xs text-slate-400 mt-1">Every completed sale updates the same inventory used by the online store.</p></div>
-      <div className="flex items-center gap-2 text-xs"><span className="w-2 h-2 rounded-full bg-emerald-400"/>Live inventory sync</div>
+      <div className="flex flex-wrap items-center gap-3"><div className="flex items-center gap-2 text-xs"><span className="w-2 h-2 rounded-full bg-emerald-400"/>Live inventory sync</div><a href={import.meta.env.DEV ? 'http://localhost:5174/shop/' : '/shop/'} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs text-indigo-200 transition hover:bg-slate-800"><ExternalLink className="h-3.5 w-3.5"/>Open customer website</a></div>
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_430px] gap-5">
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
