@@ -801,6 +801,10 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
     });
     if (!response.ok) throw new Error((await response.json()).error || "Could not complete order");
     const data = await response.json();
+    if (data.paymentUrl) {
+      window.location.assign(data.paymentUrl);
+      return data.order as Order;
+    }
     setOrders(prev => [data.order, ...prev.filter(o => o.id !== data.order.id)]);
     setCart([]);
     await refreshProducts();

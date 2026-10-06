@@ -32,6 +32,8 @@ Never share `.env` or commit service-role credentials. The distributable source 
 
 Sales staff open **Store POS**, search/select a product, add it to the sale, choose cash/mobile money/card, and complete the transaction. A completed POS sale immediately decreases central inventory. The online storefront reads the same inventory, so customers see the reduced stock rather than a separate POS inventory.
 
-## Production payment note
+## Online card and Mobile Money checkout
 
-The POS supports the transaction workflow and payment-method recording. Actual card/mobile-money gateway settlement still needs a provider integration and server-side webhook verification before production use.
+Online checkout uses Paystack hosted checkout for GHS card or Mobile Money transactions. Set `PAYSTACK_SECRET_KEY` and `APP_URL` in the server environment; use a Paystack test key for test payments and a live key only after the merchant account is enabled for settlement. Configure the Paystack webhook URL as `https://<APP_URL>/api/store/payments/paystack/webhook`. The server verifies the callback against Paystack's transaction verification endpoint and checks the order, currency, and amount before marking it paid. Do not collect or store card numbers or Mobile Money PINs in Aura.
+
+POS payment recording remains an in-person workflow and does not charge through Paystack.

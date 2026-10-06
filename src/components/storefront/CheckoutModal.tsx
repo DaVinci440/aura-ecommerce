@@ -10,7 +10,6 @@ import {
   ArrowRight,
   Sparkles
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { useStore } from '../../context/StoreContext';
 import { PaymentMethod, Order } from '../../types';
 import { BrandEmblem } from '../common/BrandLogo';
@@ -28,7 +27,7 @@ export const CheckoutModal: React.FC = () => {
     showNotification 
   } = useStore();
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('stripe');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card');
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
 
@@ -42,13 +41,6 @@ export const CheckoutModal: React.FC = () => {
   const [country, setCountry] = useState('United States');
 
   // Payment specific fields
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [cardExp, setCardExp] = useState('12/28');
-  const [cardCvc, setCardCvc] = useState('982');
-  const [paypalEmail, setPaypalEmail] = useState(currentUser?.email || 'sophia.laurent@example.com');
-  const [mobileProvider, setMobileProvider] = useState<'mpesa' | 'mtn' | 'airtel'>('mpesa');
-  const [mobilePhone, setMobilePhone] = useState('+254 712 345 678');
-
   if (!isCheckoutOpen) return null;
 
   const shippingCost = cartSubtotal >= 150 ? 0 : 15;
@@ -60,7 +52,7 @@ export const CheckoutModal: React.FC = () => {
     setIsProcessing(true);
 
     try {
-      const order = await createOrder({
+      await createOrder({
         paymentMethod,
         shippingAddress: {
           fullName,
@@ -69,31 +61,8 @@ export const CheckoutModal: React.FC = () => {
           state,
           zipCode,
           country
-        },
-        paymentDetails: {
-          cardLast4: paymentMethod === 'stripe' ? '4242' : undefined,
-          paypalEmail: paymentMethod === 'paypal' ? paypalEmail : undefined,
-          mobileMoneyProvider: paymentMethod === 'mobile_money' ? mobileProvider : undefined,
-          mobileNumber: paymentMethod === 'mobile_money' ? mobilePhone : undefined,
-          transactionId: `TXN_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`
         }
       });
-
-      setIsProcessing(false);
-      setCompletedOrder(order);
-
-      // Trigger Celebration Confetti
-      try {
-        confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 }
-        });
-      } catch (err) {
-        // graceful fallback
-      }
-
-      showNotification(`Order ${order.id} confirmed! Payment processed via ${paymentMethod.toUpperCase()}`, 'success');
     } catch (error) {
       setIsProcessing(false);
       showNotification(error instanceof Error ? error.message : 'Could not complete your order.', 'error');
@@ -274,35 +243,19 @@ export const CheckoutModal: React.FC = () => {
                     <span>2. Select Payment Gateway</span>
                   </h3>
 
-                  <div className="grid grid-cols-3 gap-2">
-                    {/* Stripe */}
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setPaymentMethod('stripe')}
+                      onClick={() => setPaymentMethod('card')}
                       className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
-                        paymentMethod === 'stripe'
+                        paymentMethod === 'card'
                           ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-600'
                           : 'border-slate-200 hover:border-slate-400 bg-white'
                       }`}
                     >
                       <CreditCard className="w-5 h-5 text-indigo-600 mb-2" />
-                      <span className="text-xs font-bold text-slate-900">Stripe</span>
-                      <span className="text-[10px] text-slate-500">Credit / Debit</span>
-                    </button>
-
-                    {/* PayPal */}
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('paypal')}
-                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
-                        paymentMethod === 'paypal'
-                          ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-600'
-                          : 'border-slate-200 hover:border-slate-400 bg-white'
-                      }`}
-                    >
-                      <span className="text-sky-600 font-bold text-base mb-2">PayPal</span>
-                      <span className="text-xs font-bold text-slate-900">PayPal</span>
-                      <span className="text-[10px] text-slate-500">1-Click Fast Pay</span>
+                      <span className="text-xs font-bold text-slate-900">Card</span>
+                      <span className="text-[10px] text-slate-500">Visa / Mastercard</span>
                     </button>
 
                     {/* Mobile Money */}
@@ -317,87 +270,10 @@ export const CheckoutModal: React.FC = () => {
                     >
                       <Smartphone className="w-5 h-5 text-indigo-600 mb-2" />
                       <span className="text-xs font-bold text-slate-900">Mobile Money</span>
-                      <span className="text-[10px] text-slate-500">M-Pesa / MTN</span>
+                      <span className="text-[10px] text-slate-500">MTN / Telecel / AT</span>
                     </button>
                   </div>
-
-                  {/* Payment Details Input per Gateway */}
-                  {paymentMethod === 'stripe' && (
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">Card Number</label>
-                        <input
-                          type="text"
-                          value={cardNumber}
-                          onChange={(e) => setCardNumber(e.target.value)}
-                          className="w-full text-xs p-2 font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-medium text-slate-700 mb-1">Expires (MM/YY)</label>
-                          <input
-                            type="text"
-                            value={cardExp}
-                            onChange={(e) => setCardExp(e.target.value)}
-                            className="w-full text-xs p-2 font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-slate-700 mb-1">Security CVC</label>
-                          <input
-                            type="text"
-                            value={cardCvc}
-                            onChange={(e) => setCardCvc(e.target.value)}
-                            className="w-full text-xs p-2 font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {paymentMethod === 'paypal' && (
-                    <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200 space-y-2">
-                      <p className="text-xs text-sky-900 font-medium">PayPal Checkout Simulator</p>
-                      <input
-                        type="email"
-                        value={paypalEmail}
-                        onChange={(e) => setPaypalEmail(e.target.value)}
-                        placeholder="paypal.account@example.com"
-                        className="w-full text-xs p-2 border border-sky-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                      />
-                      <p className="text-[11px] text-sky-700">Authenticated via PayPal OAuth Token exchange.</p>
-                    </div>
-                  )}
-
-                  {paymentMethod === 'mobile_money' && (
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                      <div className="flex space-x-2">
-                        {(['mpesa', 'mtn', 'airtel'] as const).map(provider => (
-                          <button
-                            key={provider}
-                            type="button"
-                            onClick={() => setMobileProvider(provider)}
-                            className={`px-3 py-1 rounded-lg text-xs uppercase font-bold border transition ${
-                              mobileProvider === provider ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                            }`}
-                          >
-                            {provider}
-                          </button>
-                        ))}
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-900 mb-1">Registered Phone Number</label>
-                        <input
-                          type="text"
-                          value={mobilePhone}
-                          onChange={(e) => setMobilePhone(e.target.value)}
-                          className="w-full text-xs p-2 font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                        />
-                        <p className="text-[11px] text-slate-500 mt-1">An instant USSD prompt will be triggered for PIN confirmation.</p>
-                      </div>
-                    </div>
-                  )}
+                  <p className="rounded-lg bg-slate-50 p-3 text-[11px] text-slate-600">Secure checkout is hosted by Paystack. Your card details or Mobile Money PIN are entered only on Paystack.</p>
                 </div>
               </div>
 

@@ -3,6 +3,15 @@ import { getSupabaseClient } from '../supabase';
 import { AuthenticatedRequest, requireAuth, requireAnyRole } from '../auth/auth';
 
 export const storeRouter = express.Router();
+const paystackSecret = () => process.env.PAYSTACK_SECRET_KEY;
+const paystackRequest = async (path: string, init?: RequestInit) => {
+  const secret = paystackSecret();
+  if (!secret) throw new Error('Card and Mobile Money payments are not configured. Contact the store.');
+  const response = await fetch(`https://api.paystack.co${path}`, { ...init, headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json', ...init?.headers } });
+  const result = await response.json() as any;
+  if (!response.ok || !result.status) throw new Error(result.message || 'Payment gateway request failed');
+  return result.data;
+};
 const staffRoles = requireAnyRole('admin', 'owner', 'sales');
 
 const productFromRow = (r: any) => ({
@@ -46,10 +55,62 @@ storeRouter.get('/orders',requireAuth,async(req,res)=>{
 storeRouter.post('/orders',async(req,res)=>{
   try { const b=req.body||{}, sb=getSupabaseClient(); let userId:null|string=null; const h=req.header('authorization'); if(h?.startsWith('Bearer ')){const {data}=await sb.auth.getUser(h.slice(7));userId=data.user?.id||null;}
     if(!Array.isArray(b.items)||!b.items.length)return res.status(400).json({error:'At least one item is required'}); if(!b.customerName||!b.customerEmail)return res.status(400).json({error:'Customer name and email are required'});
-    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName,p_customer_email:b.customerEmail,p_channel:b.channel==='pos'?'pos':'online',p_payment_method:b.paymentMethod||'cash',p_payment_details:b.paymentDetails||{},p_shipping_address:b.shippingAddress||{},p_shipping:Number(b.shipping||0),p_tax_rate:Number(b.taxRate??0.08),p_discount:Number(b.discount||0),p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
+    const method = b.channel === 'pos' ? b.paymentMethod : (b.paymentMethod === 'mobile_money' ? 'mobile_money' : 'card');
+    if (b.channel !== 'pos' && !['card','mobile_money'].includes(method)) return res.status(400).json({error:'Choose card or Mobile Money'});
+    if (b.channel !== 'pos' && (!paystackSecret() || !process.env.APP_URL || process.env.APP_URL === 'MY_APP_URL')) return res.status(503).json({error:'Card and Mobile Money checkout is not configured yet'});
+    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName,p_customer_email:b.customerEmail,p_channel:b.channel==='pos'?'pos':'online',p_payment_method:method,p_payment_details:{provider:'paystack',status:'pending'},p_shipping_address:b.shippingAddress||{},p_shipping:Number(b.shipping||0),p_tax_rate:Number(b.taxRate??0.08),p_discount:Number(b.discount||0),p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
     if(r.error)return res.status(/insufficient stock|product .* not found/i.test(r.error.message)?409:400).json({error:r.error.message});
-    const id=r.data; const [o,its]=await Promise.all([sb.from('orders').select('*').eq('id',id).single(),sb.from('order_items').select('*').eq('order_id',id)]); if(o.error)throw o.error;if(its.error)throw its.error; res.status(201).json({order:orderFromRows(o.data,its.data||[])});
+    const id=r.data; const [o,its]=await Promise.all([sb.from('orders').select('*').eq('id',id).single(),sb.from('order_items').select('*').eq('order_id',id)]); if(o.error)throw o.error;if(its.error)throw its.error;
+    if (b.channel !== 'pos') {
+      const appUrl = process.env.APP_URL;
+      if (!appUrl || appUrl === 'MY_APP_URL') return res.status(503).json({error:'Payment return URL is not configured'});
+      const reference = `aura_${id}_${Date.now()}`;
+      const payment = await paystackRequest('/transaction/initialize', { method:'POST', body:JSON.stringify({email:b.customerEmail,amount:Math.round(Number(o.data.total)*100),currency:'GHS',reference,callback_url:`${appUrl.replace(/\/$/,'')}/api/store/payments/paystack/callback`,channels:method==='mobile_money'?['mobile_money']:['card'],metadata:{order_id:id,custom_fields:[{display_name:'Order ID',variable_name:'order_id',value:id}]}}) });
+      await sb.from('orders').update({payment_details:{provider:'paystack',status:'pending',reference}}).eq('id',id);
+      return res.status(201).json({paymentUrl:payment.authorization_url});
+    }
+    res.status(201).json({order:orderFromRows(o.data,its.data||[])});
   }catch(e:any){console.error(e);res.status(500).json({error:e.message||'Could not complete transaction'});}
+});
+
+storeRouter.get('/payments/paystack/callback',async(req,res)=>{
+  const reference=String(req.query.reference||'');
+  try {
+    if(!reference.startsWith('aura_')) throw new Error('Invalid payment reference');
+    const payment=await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
+    const orderId=String(payment.metadata?.order_id||'');
+    const sb=getSupabaseClient();
+    const {data:order,error}=await sb.from('orders').select('id,total,payment_details,status').eq('id',orderId).single();
+    if(error||!order||order.payment_details?.reference!==reference) throw new Error('Payment does not match an order');
+    if(payment.status!=='success'||payment.currency!=='GHS'||Number(payment.amount)!==Math.round(Number(order.total)*100)) throw new Error('Payment was not completed');
+    const details={...order.payment_details,provider:'paystack',status:'success',reference,channel:payment.channel,paid_at:payment.paid_at};
+    const {error:updateError}=await sb.from('orders').update({status:'paid',payment_details:details,updated_at:new Date().toISOString()}).eq('id',orderId);
+    if(updateError) throw updateError;
+    res.redirect(`${process.env.APP_URL}/?payment=success&order=${encodeURIComponent(orderId)}`);
+  } catch(e:any) {
+    console.error('Paystack callback verification failed:',e.message);
+    res.redirect(`${process.env.APP_URL}/?payment=failed`);
+  }
+});
+
+storeRouter.post('/payments/paystack/webhook',async(req,res)=>{
+  const request=req as any;
+  const signature=request.header('x-paystack-signature');
+  const secret=paystackSecret();
+  if(!secret||!signature||!request.rawBody) return res.sendStatus(401);
+  const expected=await import('node:crypto').then(({createHmac})=>createHmac('sha512',secret).update(request.rawBody).digest('hex'));
+  const {timingSafeEqual}=await import('node:crypto');
+  const supplied=Buffer.from(signature,'hex'), calculated=Buffer.from(expected,'hex');
+  if(supplied.length!==calculated.length||!timingSafeEqual(supplied,calculated)) return res.sendStatus(401);
+  const event=request.body;
+  if(event?.event==='charge.success') {
+    const payment=event.data;
+    const orderId=String(payment.metadata?.order_id||'');
+    const sb=getSupabaseClient();
+    const {data:order}=await sb.from('orders').select('id,total,payment_details').eq('id',orderId).maybeSingle();
+    if(order&&order.payment_details?.reference===payment.reference&&payment.currency==='GHS'&&Number(payment.amount)===Math.round(Number(order.total)*100)) await sb.from('orders').update({status:'paid',payment_details:{...order.payment_details,status:'success',channel:payment.channel,paid_at:payment.paid_at},updated_at:new Date().toISOString()}).eq('id',orderId);
+  }
+  return res.sendStatus(200);
 });
 
 storeRouter.patch('/orders/:id/status',requireAuth,staffRoles,async(req,res)=>{

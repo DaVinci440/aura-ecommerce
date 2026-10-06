@@ -19,7 +19,16 @@ import { Footer } from './components/Footer';
 import { CheckCircle, AlertCircle, Info, X } from 'lucide-react';
 
 const MainContent: React.FC = () => {
-  const { viewMode, notification, currentUser, setViewMode } = useStore();
+  const { viewMode, notification, currentUser, setViewMode, showNotification } = useStore();
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const payment = params.get('payment');
+    if (!payment) return;
+    if (payment === 'success') showNotification(`Payment verified. Order ${params.get('order') || ''} is confirmed.`, 'success');
+    else showNotification('Payment was not completed. Your order is still pending; contact the store if you were charged.', 'error');
+    window.history.replaceState({}, '', window.location.pathname);
+  }, [showNotification]);
 
   React.useEffect(() => {
     if (viewMode === 'admin' && currentUser?.role !== 'admin') {
