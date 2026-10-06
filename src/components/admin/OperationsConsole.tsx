@@ -111,6 +111,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
   const [isDragging, setIsDragging] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [uploadedFileSize, setUploadedFileSize] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadPendingAccounts = async () => {
@@ -218,23 +219,36 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
   };
 
   const processImageFile = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      showNotification('Please upload an image file (PNG, JPG, WebP).', 'error');
+    if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      showNotification('Choose a PNG, JPEG, or WebP image up to 2 MB.', 'error');
       return;
     }
+    if (!token) return showNotification('Sign in again before uploading images.', 'error');
 
     const sizeInKb = (file.size / 1024).toFixed(1);
     setUploadedFileName(file.name);
     setUploadedFileSize(`${sizeInKb} KB`);
 
     const reader = new FileReader();
-    reader.onload = (uploadEvent) => {
-      const result = uploadEvent.target?.result as string;
-      if (result) {
-        setFormImage(result);
-        showNotification(`Image "${file.name}" loaded successfully into dropzone.`, 'success');
-      }
+    reader.onload = async (uploadEvent) => {
+      const dataUrl = uploadEvent.target?.result as string;
+      if (!dataUrl) return showNotification('Could not read the selected image.', 'error');
+      setIsUploadingImage(true);
+      try {
+        const response = await fetch('/api/store/uploads/product-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ contentType: file.type, base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Image upload failed.');
+        setFormImage(result.url);
+        showNotification(`Image "${file.name}" uploaded securely.`, 'success');
+      } catch (error) {
+        showNotification(error instanceof Error ? error.message : 'Image upload failed.', 'error');
+      } finally { setIsUploadingImage(false); }
     };
+    reader.onerror = () => showNotification('Could not read the selected image.', 'error');
     reader.readAsDataURL(file);
   };
 
@@ -270,6 +284,10 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
 
   const handleSaveProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingImage) {
+      showNotification('Wait for the image upload to finish before publishing.', 'error');
+      return;
+    }
     if (!formName.trim() || !formDesc.trim()) {
       showNotification('Please fill in product name and description', 'error');
       return;
@@ -663,13 +681,13 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
             <div>
               <div className="flex items-center space-x-2 text-indigo-600 text-xs font-bold uppercase tracking-wider mb-1">
                 <Upload className="w-4 h-4" />
-                <span>No-Code Garment Publishing</span>
+                <span>Secure Product Image Upload</span>
               </div>
               <h2 className="text-xl font-serif font-bold text-slate-900">
                 Upload Garment with Drag-and-Drop Image
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Drag and drop your garment photo from your desktop, fill in the pricing and sizing, and publish immediately to the live boutique.
+                Upload a product image to the restricted product-media bucket, then publish its HTTPS URL with the product details.
               </p>
             </div>
 
@@ -707,10 +725,11 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                     Drag &amp; drop garment photo here, or <span className="text-indigo-600 underline">browse files</span>
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Supports PNG, JPG, WebP (up to 10MB) • Automatic CDN generation
+                    PNG, JPEG, WebP up to 2 MB • Uploaded images are served from Supabase Storage
                   </p>
                 </div>
 
+                {isUploadingImage && <p className="text-xs font-semibold text-indigo-700">Uploading securely…</p>}
                 {uploadedFileName && (
                   <div className="inline-flex items-center space-x-2 bg-white px-3 py-1.5 rounded-full border border-slate-200 text-xs text-slate-700 shadow-xs">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -847,10 +866,11 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
 
               <button
                 type="submit"
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition shadow-md flex items-center justify-center space-x-2"
+                disabled={isUploadingImage}
+                className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition shadow-md flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 <Upload className="w-4 h-4" />
-                <span>Publish Garment to Catalog</span>
+                <span>{isUploadingImage ? 'Wait for image upload…' : 'Publish Garment to Catalog'}</span>
               </button>
             </form>
           </div>
@@ -907,7 +927,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                 <div className="bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-[11px] space-y-2">
                   <div className="flex items-center justify-between text-indigo-400 border-b border-slate-800 pb-1">
                     <span>API Upload Payload Spec</span>
-                    <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-white font-bold">POST /api/products/upload</span>
+                    <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-white font-bold">POST /api/store/uploads/product-image</span>
                   </div>
                   <pre className="text-slate-300 overflow-x-auto text-[10px]">
 {JSON.stringify({

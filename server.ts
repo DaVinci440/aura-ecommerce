@@ -8,6 +8,7 @@ import { activityRouter } from "./backend/activity/activity";
 import { specsRouter } from "./backend/specs/specs";
 import { getSupabaseClient } from "./backend/supabase";
 import { storeRouter } from "./backend/store/store";
+import { accountCreationRateLimit, aiDailyBudgetLimit, aiRateLimit, apiRateLimit, sameOriginForWrites, secureResponseHeaders, validateRuntimeEnvironment } from "./backend/security";
 
 dotenv.config();
 
@@ -48,17 +49,40 @@ For product recommendations, mention the product name, price in Ghana Cedis, ava
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
+  if (process.env.NODE_ENV && !['development','production','test'].includes(process.env.NODE_ENV)) {
+    throw new Error('NODE_ENV must be set to development, test, or production');
+  }
+  if (!process.env.NODE_ENV && process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) {
+    try {
+      const deployHost = new URL(process.env.APP_URL).hostname;
+      if (!['localhost','127.0.0.1'].includes(deployHost)) throw new Error('Set NODE_ENV=production before exposing this server publicly');
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Set NODE_ENV')) throw error;
+    }
+  }
+  const production = process.env.NODE_ENV === 'production';
+  validateRuntimeEnvironment(production);
+  app.set('trust proxy', production ? 1 : false);
+  app.use(secureResponseHeaders(production));
+  if (production) {
+    app.use((req, res, next) => {
+      if (req.secure) return next();
+      const publicUrl = new URL(req.originalUrl, process.env.APP_URL);
+      return res.redirect(308, publicUrl.toString());
+    });
+  }
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use('/api', apiRateLimit, sameOriginForWrites);
+  app.use(express.json({ limit: '4mb', verify: (req, _res, buffer) => { (req as any).rawBody = Buffer.from(buffer); } }));
 
   app.use("/api/auth", authRouter);
   app.use("/api/users", pendingAccountsRouter);
   app.use("/api/activity", activityRouter);
   app.use("/api/specs", specsRouter);
   app.use("/api/store", storeRouter);
-  app.post("/api/sales/register", registerSalesAccount);
-  app.post("/api/owner/register", registerOwnerBootstrap);
-  app.post("/api/admin/create-account", requireAuth, requireRole('admin'), registerOwnerAccount);
+  app.post("/api/sales/register", accountCreationRateLimit, registerSalesAccount);
+  app.post("/api/owner/register", accountCreationRateLimit, registerOwnerBootstrap);
+  app.post("/api/admin/create-account", accountCreationRateLimit, requireAuth, requireRole('admin'), registerOwnerAccount);
 
   // System health and operational telemetry. Technical monitoring is system-admin only.
   app.get("/api/admin/system/health", requireAuth, requireAnyRole('admin'), async (_req, res) => {
@@ -104,24 +128,19 @@ async function startServer() {
   app.get("/api/health", (_req, res) => {
     res.json({ 
       status: "ok", 
-      service: "Modest and Stylish by Ohemaaba API", 
-      hasGeminiKey: !!process.env.GEMINI_API_KEY 
+      service: "Modest and Stylish by Ohemaaba API"
     });
   });
 
   // Multi-turn Gemini Chat with optional Google Search Grounding
-  app.post("/api/chat", async (req, res) => {
+  app.post("/api/chat", aiRateLimit, aiDailyBudgetLimit, async (req, res) => {
     try {
-      const { 
-        messages, 
-        model = "gemini-3.7-flash", 
-        useSearch = true, 
-        systemInstruction = DEFAULT_SYSTEM_INSTRUCTION,
-        context = {}
-      } = req.body;
+      const { messages, model = "gemini-3.7-flash", useSearch = true, context = {} } = req.body || {};
 
-      if (!messages || !Array.isArray(messages) || messages.length === 0) {
-        return res.status(400).json({ error: "A valid messages array is required." });
+      if (!Array.isArray(messages) || messages.length === 0 || messages.length > 20
+        || messages.some((msg: any) => !msg || !['user','model'].includes(msg.role) || typeof msg.content !== 'string' || msg.content.length > 3000)
+        || typeof useSearch !== 'boolean') {
+        return res.status(400).json({ error: "A valid conversation with at most 20 messages is required." });
       }
 
       // Check if API key exists
@@ -142,24 +161,27 @@ async function startServer() {
       }
 
       // Format conversation turns for @google/genai
-      const contents = messages.map(msg => ({
-        role: msg.role === "user" ? "user" : "model",
-        parts: [{ text: msg.content || "" }]
+      const contents = messages.slice(-12).map((msg: {role:string;content:string}) => ({
+        role: msg.role,
+        parts: [{ text: msg.content }]
       }));
 
       // Configure tools: Google Search grounding
       const tools = useSearch ? [{ googleSearch: {} }] : [];
 
-      const contextualInstruction = `${systemInstruction}
+      const serializedContext = JSON.stringify(context);
+      if (serializedContext.length > 20_000) return res.status(400).json({ error: 'Chat context is too large.' });
+      const contextualInstruction = `${DEFAULT_SYSTEM_INSTRUCTION}
 
 LIVE STORE CONTEXT:
-${JSON.stringify(context).slice(0, 30000)}`;
+${serializedContext}`;
 
       const response = await ai.models.generateContent({
         model: targetModel,
         contents,
         config: {
           systemInstruction: contextualInstruction,
+          maxOutputTokens: 1200,
           ...(tools.length > 0 ? { tools } : {})
         }
       });
@@ -188,20 +210,17 @@ ${JSON.stringify(context).slice(0, 30000)}`;
         searchUsed: useSearch && uniqueSources.length > 0
       });
     } catch (error: any) {
-      console.error("Gemini API Error:", error);
-      res.status(500).json({
-        error: error.message || "Failed to process chat with Gemini AI.",
-        details: error.toString()
-      });
+      console.error("Gemini API request failed:", error);
+      res.status(503).json({ error: "The stylist service is temporarily unavailable." });
     }
   });
 
   // Dedicated Search Grounding API endpoint for Quick Trend Searches & Fabric Knowledge
-  app.post("/api/search-grounding", async (req, res) => {
+  app.post("/api/search-grounding", aiRateLimit, aiDailyBudgetLimit, async (req, res) => {
     try {
-      const { query, topic = "modest fashion" } = req.body;
-      if (!query) {
-        return res.status(400).json({ error: "Search query is required." });
+      const { query, topic = "modest fashion" } = req.body || {};
+      if (typeof query !== 'string' || !query.trim() || query.length > 1000 || typeof topic !== 'string' || topic.length > 100) {
+        return res.status(400).json({ error: "A valid search query and topic are required." });
       }
 
       if (!process.env.GEMINI_API_KEY) {
@@ -216,6 +235,7 @@ ${JSON.stringify(context).slice(0, 30000)}`;
         contents: `Provide an authoritative, up-to-date fashion report for the following question about ${topic}: "${query}". Include practical styling tips, fabric advice, and color palette suggestions formatted with clean headings and bullets.`,
         config: {
           tools: [{ googleSearch: {} }],
+          maxOutputTokens: 1200,
           systemInstruction: "You are a senior fashion trend forecaster and modest style director."
         }
       });
@@ -239,8 +259,8 @@ ${JSON.stringify(context).slice(0, 30000)}`;
         sources: uniqueSources
       });
     } catch (error: any) {
-      console.error("Search Grounding Error:", error);
-      res.status(500).json({ error: error.message || "Search grounding failed" });
+      console.error("Search grounding request failed:", error);
+      res.status(503).json({ error: "Search is temporarily unavailable." });
     }
   });
 

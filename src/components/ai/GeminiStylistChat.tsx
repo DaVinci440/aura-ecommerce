@@ -140,7 +140,8 @@ export const GeminiStylistChat: React.FC = () => {
   };
 
   const formatInlineMarkdown = (str: string) => {
-    return str
+    const escaped = str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return escaped
       .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-slate-900">$1</strong>')
       .replace(/\*(.*?)\*/g, '<em class="italic">$1</em>')
       .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 bg-slate-100 text-indigo-700 rounded font-mono text-[11px]">$1</code>');
@@ -395,7 +396,7 @@ export const GeminiStylistChat: React.FC = () => {
                           <span>Google Search Sources:</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {msg.sources.map((src, i) => (
+                          {msg.sources.filter(src => { try { return new URL(src.uri).protocol === 'https:'; } catch { return false; } }).map((src, i) => (
                             <a
                               key={i}
                               href={src.uri}

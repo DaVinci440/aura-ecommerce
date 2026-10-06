@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import { connectAuthDatabase, getSupabaseClient, type ProfileRecord, type UserRole } from '../supabase';
+import { accountCreationRateLimit } from '../security';
 
 export type { UserRole } from '../supabase';
 export type UserStatus = 'active' | 'awaiting_approval' | 'rejected';
@@ -32,6 +33,12 @@ function publicUser(profile: ProfileRecord) {
 
 function validatePassword(password: unknown): password is string {
   return typeof password === 'string' && password.length >= 8 && password.length <= 128;
+}
+
+function validIdentity(value: { name?: unknown; email?: unknown }): value is { name: string; email: string } {
+  return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.trim().length <= 120
+    && typeof value.email === 'string' && value.email.length <= 254
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email.trim());
 }
 
 function asSingleString(value: unknown): string | undefined {
@@ -216,13 +223,13 @@ authRouter.put('/mfa-status', requireAuth, async (req, res) => {
   }
 });
 
-authRouter.post('/request-sales-account', registerSalesAccount);
+authRouter.post('/request-sales-account', accountCreationRateLimit, registerSalesAccount);
 
 export async function registerSalesAccount(req: Request, res: Response) {
   try {
     await connectAuthDatabase();
-    const { name, email, password } = req.body as { name?: string; email?: string; password?: string };
-    if (!name?.trim() || !email?.trim() || !validatePassword(password)) {
+    const { name, email, password } = (req.body || {}) as { name?: string; email?: string; password?: string };
+    if (!validIdentity({ name, email }) || !validatePassword(password)) {
       return res.status(400).json({ error: 'Name, email, and a password of 8 to 128 characters are required' });
     }
     const normalizedEmail = email.trim().toLowerCase();
@@ -251,7 +258,7 @@ export async function registerSalesAccount(req: Request, res: Response) {
 export async function registerOwnerAccount(req: Request, res: Response) {
   try {
     await connectAuthDatabase();
-    const { name, email, password, role = 'sales' } = req.body as {
+    const { name, email, password, role = 'sales' } = (req.body || {}) as {
       name?: string;
       email?: string;
       password?: string;
@@ -259,7 +266,7 @@ export async function registerOwnerAccount(req: Request, res: Response) {
     };
     // No password field — admin supplies name, email and role only.
     // Supabase sends the new user an invite email so they set their own password.
-    if (!name?.trim() || !email?.trim() || (role !== 'sales' && role !== 'customer')) {
+    if (!validIdentity({ name, email }) || (role !== 'sales' && role !== 'customer')) {
       return res.status(400).json({ error: 'Name, email and role are required' });
     }
     const normalizedEmail = email.trim().toLowerCase();
@@ -292,8 +299,8 @@ export async function registerOwnerBootstrap(req: Request, res: Response) {
 
   try {
     await connectAuthDatabase();
-    const { name, email, password } = req.body as { name?: string; email?: string; password?: string };
-    if (!name?.trim() || !email?.trim() || !validatePassword(password)) {
+    const { name, email, password } = (req.body || {}) as { name?: string; email?: string; password?: string };
+    if (!validIdentity({ name, email }) || !validatePassword(password)) {
       return res.status(400).json({ error: 'Name, email, and a password of 8 to 128 characters are required' });
     }
     const { data: existingOwner, error: ownerError } = await getSupabaseClient().from('profiles')
@@ -318,7 +325,7 @@ export async function registerOwnerBootstrap(req: Request, res: Response) {
   }
 }
 
-authRouter.post('/owner/register', registerOwnerBootstrap);
+authRouter.post('/owner/register', accountCreationRateLimit, registerOwnerBootstrap);
 
 async function listPendingUsers() {
   const { data, error } = await getSupabaseClient().from('profiles')

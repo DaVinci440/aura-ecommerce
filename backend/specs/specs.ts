@@ -33,6 +33,10 @@ function serialize(spec: SpecRecord) {
 function isSpecKind(value: unknown): value is SpecKind {
   return value === 'specification' || value === 'wireframe' || value === 'documentation';
 }
+function isHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 2000) return false;
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
+}
 
 export const specsRouter = express.Router();
 
@@ -53,7 +57,7 @@ specsRouter.post('/', ...adminOnly, async (req: Request, res) => {
     await connectAuthDatabase();
     const { title, url, description, kind = 'specification' } = req.body || {};
     const actor = (req as AuthenticatedRequest).user;
-    if (!title?.trim() || !url?.trim() || !isSpecKind(kind)) {
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 200 || !isHttpsUrl(url) || (description != null && (typeof description !== 'string' || description.length > 1000)) || !isSpecKind(kind)) {
       return res.status(400).json({ error: 'Title, URL, and a valid kind are required' });
     }
     const { data, error } = await getSupabaseClient().from('specs').insert({
@@ -75,9 +79,14 @@ specsRouter.put('/:id', ...adminOnly, async (req, res) => {
   try {
     await connectAuthDatabase();
     const { title, url, description, kind } = req.body || {};
+    const specId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(specId)) return res.status(400).json({ error: 'Invalid specification ID' });
     if (kind !== undefined && !isSpecKind(kind)) {
       return res.status(400).json({ error: 'A valid kind is required' });
     }
+    if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 200)) return res.status(400).json({ error: 'Invalid title' });
+    if (url !== undefined && !isHttpsUrl(url)) return res.status(400).json({ error: 'URL must use HTTPS' });
+    if (description !== undefined && (typeof description !== 'string' || description.length > 1000)) return res.status(400).json({ error: 'Invalid description' });
     const updates = {
       ...(typeof title === 'string' ? { title: title.trim() } : {}),
       ...(typeof url === 'string' ? { url: url.trim() } : {}),
@@ -87,7 +96,7 @@ specsRouter.put('/:id', ...adminOnly, async (req, res) => {
     };
     const { data, error } = await getSupabaseClient().from('specs')
       .update(updates)
-      .eq('id', req.params.id)
+      .eq('id', specId)
       .select('*')
       .maybeSingle();
     if (error) throw error;

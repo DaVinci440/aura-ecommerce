@@ -1,6 +1,7 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import { getSupabaseClient } from '../supabase';
 import { AuthenticatedRequest, requireAuth, requireAnyRole } from '../auth/auth';
+import { imageUploadRateLimit, orderRateLimit } from '../security';
 
 export const storeRouter = express.Router();
 const paystackSecret = () => process.env.PAYSTACK_SECRET_KEY;
@@ -13,6 +14,20 @@ const paystackRequest = async (path: string, init?: RequestInit) => {
   return result.data;
 };
 const staffRoles = requireAnyRole('admin', 'owner', 'sales');
+const requirePOSAccess: RequestHandler = (req, res, next) => {
+  if (req.body?.channel !== 'pos') return next();
+  return requireAuth(req, res, () => staffRoles(req, res, next));
+};
+const productCategories = new Set(['dresses', 'tops', 'bottoms', 'outerwear', 'accessories']);
+const safeImageUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
+};
+const safeStringArray = (value: unknown, maxCount = 20) => Array.isArray(value) && value.length <= maxCount
+  && value.every(item => typeof item === 'string' && item.trim().length <= 80);
+const safeUrlArray = (value: unknown) => Array.isArray(value) && value.length <= 10 && value.every(safeImageUrl);
+const validEmail = (value: unknown): value is string => typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
 const productFromRow = (r: any) => ({
   id:r.id,name:r.name,description:r.description,category:r.category,sizes:r.sizes||[],colors:r.colors||[],price:Number(r.price),
@@ -31,20 +46,69 @@ storeRouter.get('/products', async (_req,res)=>{
   catch(e){ console.error(e); res.status(503).json({error:'Product service is unavailable'}); }
 });
 
+const imageTypes = new Map([
+  ['image/jpeg', { ext: 'jpg', signature: (b: Buffer) => b.length >= 3 && b[0]===0xff && b[1]===0xd8 && b[2]===0xff }],
+  ['image/png', { ext: 'png', signature: (b: Buffer) => b.length >= 8 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) }],
+  ['image/webp', { ext: 'webp', signature: (b: Buffer) => b.length >= 12 && b.toString('ascii',0,4)==='RIFF' && b.toString('ascii',8,12)==='WEBP' }],
+]);
+const imageBucket = 'product-images';
+const maxProductImageBytes = 2 * 1024 * 1024;
+
+storeRouter.post('/uploads/product-image',imageUploadRateLimit,requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{
+  try {
+    const contentType=req.body?.contentType;
+    const encoded=req.body?.base64;
+    const type=imageTypes.get(contentType);
+    if(!type||typeof encoded!=='string'||encoded.length<1||encoded.length>Math.ceil(maxProductImageBytes*4/3)+8||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) return res.status(400).json({error:'Upload must be a PNG, JPEG, or WebP image up to 2 MB'});
+    const bytes=Buffer.from(encoded,'base64');
+    if(bytes.length<1||bytes.length>maxProductImageBytes||bytes.toString('base64')!==encoded||!type.signature(bytes)) return res.status(400).json({error:'The file contents do not match a supported image'});
+    const storage=getSupabaseClient().storage;
+    const {data:existing,error:bucketError}=await storage.getBucket(imageBucket);
+    if(bucketError&&String(bucketError.statusCode)!=='404') throw bucketError;
+    const bucketOptions={public:true,fileSizeLimit:maxProductImageBytes,allowedMimeTypes:[...imageTypes.keys()]};
+    if(bucketError) {
+      const {error}=await storage.createBucket(imageBucket,bucketOptions);
+      if(error&&!String(error.message).toLowerCase().includes('already exists')) throw error;
+    } else if(!existing?.public||existing.file_size_limit==null||Number(existing.file_size_limit)>maxProductImageBytes||!existing.allowed_mime_types||[...imageTypes.keys()].some(type=>!existing.allowed_mime_types?.includes(type))) {
+      const {error}=await storage.updateBucket(imageBucket,bucketOptions);
+      if(error) throw error;
+    }
+    const objectPath=`${crypto.randomUUID()}.${type.ext}`;
+    const {error:uploadError}=await storage.from(imageBucket).upload(objectPath,bytes,{contentType,cacheControl:'31536000',upsert:false});
+    if(uploadError) throw uploadError;
+    return res.status(201).json({url:storage.from(imageBucket).getPublicUrl(objectPath).data.publicUrl});
+  } catch(error) {
+    console.error('Product image upload failed:',error);
+    return res.status(503).json({error:'Image upload is unavailable'});
+  }
+});
+
 storeRouter.post('/products', requireAuth, requireAnyRole('admin','owner'), async (req,res)=>{
-  try { const p=req.body||{}; if(!p.name||!p.category||!Number.isFinite(Number(p.price))||Number(p.stock)<0) return res.status(400).json({error:'Name, category, valid price and non-negative stock are required'});
+  try { const p=req.body||{}; if(typeof p.name!=='string'||!p.name.trim()||p.name.trim().length>160||typeof p.description!=='string'||p.description.length>4000||!productCategories.has(p.category)||!Number.isFinite(Number(p.price))||Number(p.price)<0||!Number.isInteger(Number(p.stock))||Number(p.stock)<0||!safeImageUrl(p.imageUrl)||!safeStringArray(p.sizes??[])||!safeStringArray(p.colors??[])||!safeStringArray(p.tags??[])||!safeUrlArray(p.secondaryImages??[])||(p.id!==undefined&&!validId(p.id))||(p.originalPrice!=null&&(!Number.isFinite(Number(p.originalPrice))||Number(p.originalPrice)<0))||(p.rating!==undefined&&(!Number.isFinite(Number(p.rating))||Number(p.rating)<0||Number(p.rating)>5))||(p.reviewsCount!==undefined&&(!Number.isInteger(Number(p.reviewsCount))||Number(p.reviewsCount)<0))||(p.isFeatured!==undefined&&typeof p.isFeatured!=='boolean')||(p.isNewArrival!==undefined&&typeof p.isNewArrival!=='boolean')) return res.status(400).json({error:'Valid product details, HTTPS image URL, price, stock, sizes, colors and tags are required'});
     const {data,error}=await getSupabaseClient().from('products').insert({id:p.id||`prod_${Date.now()}_${Math.random().toString(36).slice(2,7)}`,name:p.name.trim(),description:p.description||'',category:p.category,sizes:p.sizes||[],colors:p.colors||[],price:Number(p.price),original_price:p.originalPrice??null,stock:Number(p.stock),image_url:p.imageUrl||'',secondary_images:p.secondaryImages||[],rating:Number(p.rating||0),reviews_count:Number(p.reviewsCount||0),is_featured:Boolean(p.isFeatured),is_new_arrival:Boolean(p.isNewArrival),tags:p.tags||[]}).select('*').single();
     if(error) throw error; res.status(201).json({product:productFromRow(data)});
-  } catch(e:any){ console.error(e); res.status(500).json({error:e.message||'Could not create product'}); }
+  } catch(e:any){ console.error('Product creation failed:',e); res.status(503).json({error:'Could not create product'}); }
 });
 
 storeRouter.put('/products/:id', requireAuth, requireAnyRole('admin','owner'), async(req,res)=>{
-  try { const p=req.body||{}, updates:any={}; const map:any={originalPrice:'original_price',imageUrl:'image_url',secondaryImages:'secondary_images',reviewsCount:'reviews_count',isFeatured:'is_featured',isNewArrival:'is_new_arrival'};
-    for(const [k,v] of Object.entries(p)){if(k!=='id'&&k!=='createdAt') updates[map[k]||k]=v;} if(updates.price!=null) updates.price=Number(updates.price); if(updates.stock!=null) updates.stock=Number(updates.stock);
+  try { const p=req.body||{}, updates:any={}; if(!validId(req.params.id)) return res.status(400).json({error:'Invalid product ID'});
+    const allowed = new Set(['name','description','category','sizes','colors','price','originalPrice','stock','imageUrl','secondaryImages','rating','reviewsCount','isFeatured','isNewArrival','tags']);
+    if(Object.keys(p).some(key=>!allowed.has(key))) return res.status(400).json({error:'Unsupported product field'});
+    if(p.name!==undefined&&(typeof p.name!=='string'||!p.name.trim()||p.name.trim().length>160)) return res.status(400).json({error:'Invalid product name'});
+    if(p.description!==undefined&&(typeof p.description!=='string'||p.description.length>4000)) return res.status(400).json({error:'Invalid product description'});
+    if(p.category!==undefined&&!productCategories.has(p.category)) return res.status(400).json({error:'Invalid product category'});
+    if(p.imageUrl!==undefined&&!safeImageUrl(p.imageUrl)) return res.status(400).json({error:'Image URL must use HTTPS'});
+    for(const key of ['sizes','colors','tags']) if(p[key]!==undefined&&!safeStringArray(p[key])) return res.status(400).json({error:`Invalid ${key}`});
+    if(p.secondaryImages!==undefined&&!safeUrlArray(p.secondaryImages)) return res.status(400).json({error:'Invalid secondary image URLs'});
+    for(const key of ['price','stock','rating','reviewsCount']) if(p[key]!==undefined&&(!Number.isFinite(Number(p[key]))||Number(p[key])<0||(key==='stock'&&!Number.isInteger(Number(p[key]))))) return res.status(400).json({error:`Invalid ${key}`});
+    if(p.rating!==undefined&&Number(p.rating)>5) return res.status(400).json({error:'Invalid rating'});
+    for(const key of ['isFeatured','isNewArrival']) if(p[key]!==undefined&&typeof p[key]!=='boolean') return res.status(400).json({error:`Invalid ${key}`});
+    const map:any={originalPrice:'original_price',imageUrl:'image_url',secondaryImages:'secondary_images',reviewsCount:'reviews_count',isFeatured:'is_featured',isNewArrival:'is_new_arrival'};
+    for(const [k,v] of Object.entries(p)) updates[map[k]||k]=['price','stock','rating','reviewsCount','originalPrice'].includes(k)?Number(v):v;
     const {data,error}=await getSupabaseClient().from('products').update(updates).eq('id',req.params.id).select('*').single(); if(error) throw error; res.json({product:productFromRow(data)});
-  }catch(e:any){console.error(e);res.status(500).json({error:e.message||'Could not update product'});}
+  }catch(e:any){console.error('Product update failed:',e);res.status(503).json({error:'Could not update product'});}
 });
-storeRouter.delete('/products/:id',requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{const {error}=await getSupabaseClient().from('products').delete().eq('id',req.params.id);if(error)return res.status(500).json({error:error.message});res.status(204).send();});
+storeRouter.delete('/products/:id',requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{if(!validId(req.params.id))return res.status(400).json({error:'Invalid product ID'});const {error}=await getSupabaseClient().from('products').delete().eq('id',req.params.id);if(error){console.error('Product deletion failed:',error);return res.status(503).json({error:'Could not delete product'});}res.status(204).send();});
 
 storeRouter.get('/orders',requireAuth,async(req,res)=>{
   try { const actor=(req as AuthenticatedRequest).user!; let q=getSupabaseClient().from('orders').select('*').order('created_at',{ascending:false}); if(actor.role==='customer') q=q.eq('user_id',actor.id); if(['online','pos'].includes(String(req.query.channel))) q=q.eq('channel',String(req.query.channel)); const {data:orders,error}=await q.limit(200); if(error) throw error;
@@ -52,14 +116,30 @@ storeRouter.get('/orders',requireAuth,async(req,res)=>{
   }catch(e){console.error(e);res.status(503).json({error:'Order service is unavailable'});}
 });
 
-storeRouter.post('/orders',async(req,res)=>{
-  try { const b=req.body||{}, sb=getSupabaseClient(); let userId:null|string=null; const h=req.header('authorization'); if(h?.startsWith('Bearer ')){const {data}=await sb.auth.getUser(h.slice(7));userId=data.user?.id||null;}
-    if(!Array.isArray(b.items)||!b.items.length)return res.status(400).json({error:'At least one item is required'}); if(!b.customerName||!b.customerEmail)return res.status(400).json({error:'Customer name and email are required'});
-    const method = b.channel === 'pos' ? b.paymentMethod : (b.paymentMethod === 'mobile_money' ? 'mobile_money' : 'card');
-    if (b.channel !== 'pos' && !['card','mobile_money'].includes(method)) return res.status(400).json({error:'Choose card or Mobile Money'});
+storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
+  try { const b=req.body||{}, sb=getSupabaseClient(); let userId:null|string=null; const h=req.header('authorization'); if(h?.startsWith('Bearer ')){const {data,error}=await sb.auth.getUser(h.slice(7));if(error||!data.user)return res.status(401).json({error:'Invalid or expired session'});userId=data.user.id;}
+    if(b.channel!=='online'&&b.channel!=='pos')return res.status(400).json({error:'Invalid order channel'});
+    if(!Array.isArray(b.items)||!b.items.length||b.items.length>50)return res.status(400).json({error:'Between 1 and 50 order items are required'});
+    if(typeof b.customerName!=='string'||!b.customerName.trim()||b.customerName.trim().length>120||!validEmail(b.customerEmail))return res.status(400).json({error:'A valid customer name and email are required'});
+    if(b.items.some((item:any)=>!validId(item?.productId)||!Number.isInteger(Number(item?.quantity))||Number(item.quantity)<1||Number(item.quantity)>50||(item.size!=null&&(typeof item.size!=='string'||item.size.length>40))||(item.color!=null&&(typeof item.color!=='string'||item.color.length>80)))) return res.status(400).json({error:'Order contains invalid product selections or quantities'});
+    const address=b.shippingAddress||{};
+    const addressFields=['fullName','street','city','state','zipCode','country','phone'];
+    if(typeof address!=='object'||Array.isArray(address)||addressFields.some(key=>address[key]!==undefined&&(typeof address[key]!=='string'||address[key].length>300))) return res.status(400).json({error:'Shipping address contains invalid fields'});
+    const method = b.paymentMethod;
+    if (b.channel === 'pos' ? !['cash','card','mobile_money'].includes(method) : !['card','mobile_money'].includes(method)) return res.status(400).json({error:b.channel==='pos'?'Choose cash, card, or Mobile Money':'Choose card or Mobile Money'});
     if (b.channel !== 'pos' && (!paystackSecret() || !process.env.APP_URL || process.env.APP_URL === 'MY_APP_URL')) return res.status(503).json({error:'Card and Mobile Money checkout is not configured yet'});
-    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName,p_customer_email:b.customerEmail,p_channel:b.channel==='pos'?'pos':'online',p_payment_method:method,p_payment_details:{provider:'paystack',status:'pending'},p_shipping_address:b.shippingAddress||{},p_shipping:Number(b.shipping||0),p_tax_rate:Number(b.taxRate??0.08),p_discount:Number(b.discount||0),p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
-    if(r.error)return res.status(/insufficient stock|product .* not found/i.test(r.error.message)?409:400).json({error:r.error.message});
+    const products=await sb.from('products').select('id,price').in('id',b.items.map((i:any)=>i.productId));
+    if(products.error)throw products.error;
+    if(!products.data||products.data.length!==new Set(b.items.map((i:any)=>i.productId)).size)return res.status(400).json({error:'Order contains an unavailable product'});
+    const subtotal=products.data.reduce((sum:any,p:any)=>sum+Number(p.price)*b.items.filter((item:any)=>item.productId===p.id).reduce((qty:number,item:any)=>qty+Number(item.quantity),0),0);
+    const shipping=b.channel==='pos'?0:(subtotal>=150?0:15);
+    const safeAddress=Object.fromEntries(addressFields.filter(key=>typeof address[key]==='string').map(key=>[key,address[key].trim()]));
+    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:b.customerEmail.trim().toLowerCase(),p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending'},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:0,p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
+    if(r.error) {
+      const conflict=/insufficient stock|product .* not found/i.test(r.error.message);
+      if (!conflict) console.error('Order database operation failed:', r.error);
+      return res.status(conflict?409:400).json({error:conflict?r.error.message:'Order could not be validated'});
+    }
     const id=r.data; const [o,its]=await Promise.all([sb.from('orders').select('*').eq('id',id).single(),sb.from('order_items').select('*').eq('order_id',id)]); if(o.error)throw o.error;if(its.error)throw its.error;
     if (b.channel !== 'pos') {
       const appUrl = process.env.APP_URL;
@@ -70,7 +150,7 @@ storeRouter.post('/orders',async(req,res)=>{
       return res.status(201).json({paymentUrl:payment.authorization_url});
     }
     res.status(201).json({order:orderFromRows(o.data,its.data||[])});
-  }catch(e:any){console.error(e);res.status(500).json({error:e.message||'Could not complete transaction'});}
+  }catch(e:any){console.error('Order processing failed:',e);res.status(503).json({error:'Could not complete transaction'});}
 });
 
 storeRouter.get('/payments/paystack/callback',async(req,res)=>{
@@ -114,7 +194,7 @@ storeRouter.post('/payments/paystack/webhook',async(req,res)=>{
 });
 
 storeRouter.patch('/orders/:id/status',requireAuth,staffRoles,async(req,res)=>{
-  try {const status=String(req.body?.status||'');if(!['pending','paid','shipped','delivered','cancelled'].includes(status))return res.status(400).json({error:'Invalid order status'});const sb=getSupabaseClient();const {data,error}=await sb.from('orders').update({status,updated_at:new Date().toISOString()}).eq('id',req.params.id).select('*').single();if(error)throw error;const it=await sb.from('order_items').select('*').eq('order_id',req.params.id);if(it.error)throw it.error;res.json({order:orderFromRows(data,it.data||[])});}catch(e:any){console.error(e);res.status(500).json({error:e.message||'Could not update order'});}
+  try {const status=String(req.body?.status||'');if(!['pending','paid','shipped','delivered','cancelled'].includes(status))return res.status(400).json({error:'Invalid order status'});const sb=getSupabaseClient();const {data,error}=await sb.from('orders').update({status,updated_at:new Date().toISOString()}).eq('id',req.params.id).select('*').single();if(error)throw error;const it=await sb.from('order_items').select('*').eq('order_id',req.params.id);if(it.error)throw it.error;res.json({order:orderFromRows(data,it.data||[])});}catch(e){console.error('Order status update failed:',e);res.status(503).json({error:'Could not update order status'});}
 });
 
 storeRouter.get('/inventory',requireAuth,staffRoles,async(_req,res)=>{const {data,error}=await getSupabaseClient().from('products').select('id,name,stock,price,image_url').order('name');if(error)return res.status(503).json({error:'Inventory service is unavailable'});res.json({inventory:data||[]});});
