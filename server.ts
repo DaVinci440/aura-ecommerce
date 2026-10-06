@@ -47,7 +47,7 @@ For product recommendations, mention the product name, price in Ghana Cedis, ava
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   app.use(express.json({ limit: '10mb' }));
 
@@ -246,10 +246,17 @@ ${JSON.stringify(context).slice(0, 30000)}`;
 
   // Vite middleware setup
   if (process.env.NODE_ENV !== "production") {
+    const websiteVite = await createViteServer({
+      configFile: path.join(process.cwd(), 'website', 'vite.config.ts'),
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
+    // The customer site owns /shop; mount it before the staff dashboard's SPA fallback.
+    app.use(websiteVite.middlewares);
     app.use(vite.middlewares);
   } else {
     const websiteDistPath = path.join(process.cwd(), 'website', 'dist');
