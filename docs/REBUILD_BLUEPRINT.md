@@ -10,7 +10,7 @@ The current application remains available as the reference implementation while 
 
 ### Customer website
 
-- Preserve the current `website/` storefront's visual identity, page structure, content, and shopping flow as the design baseline. The replacement should improve the implementation without redesigning the experience unless requested.
+- Preserve the original blue Aura storefront's visual identity (slate and indigo), page structure, content, and shopping flow as the design baseline. Use `src/components/storefront/` as the reference; the replacement should improve the implementation without redesigning the experience unless requested.
 - Browse and search the live catalog by collection, size, and color.
 - See accurate availability for each sellable size/color combination.
 - Add items to a cart and check out as a guest or signed-in customer.
