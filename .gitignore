@@ -1,4 +1,6 @@
 node_modules/
+apps/pos/src-tauri/target/
+apps/pos/src-tauri/gen/schemas/
 build/
 dist/
 coverage/

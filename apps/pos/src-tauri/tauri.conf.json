@@ -26,6 +26,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "shortDescription": "Point of sale for Modest & Stylish by Ohemaaba",
     "category": "Business"
   },
