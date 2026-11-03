@@ -82,7 +82,7 @@ async function startServer() {
   app.use("/api/store", storeRouter);
   app.post("/api/sales/register", accountCreationRateLimit, registerSalesAccount);
   app.post("/api/owner/register", accountCreationRateLimit, registerOwnerBootstrap);
-  app.post("/api/admin/create-account", accountCreationRateLimit, requireAuth, requireRole('admin'), registerOwnerAccount);
+  app.post("/api/admin/create-account", accountCreationRateLimit, requireAuth, requireAnyRole('admin', 'owner'), registerOwnerAccount);
 
   // System health and operational telemetry. Technical monitoring is system-admin only.
   app.get("/api/admin/system/health", requireAuth, requireAnyRole('admin'), async (_req, res) => {

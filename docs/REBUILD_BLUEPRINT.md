@@ -20,6 +20,7 @@ The current application remains available as the reference implementation while 
 ### Staff POS
 
 - Staff sign-in with role-based access.
+- Owners can use the POS, manage products and inventory, update order statuses, view sales activity, and invite/approve sales staff. System health, developer specifications, and admin-role provisioning remain System Admin-only.
 - Find items by name, SKU, or barcode; select size and color.
 - Build a sale, attach a customer when known, accept cash/card/Mobile Money, and record cash received/change.
 - Complete the sale once, then immediately reduce the correct variant's available stock.

@@ -7,6 +7,7 @@ type Account = { id: string; name: string; email: string; role: string; createdA
 type Activity = { id: string; user: string; role: string; action: string; timestamp: string };
 type Health = { status: string; uptimeSeconds: number; nodeVersion: string; memoryUsedMb: number; memoryTotalMb: number; database: string; databaseLatencyMs: number; userCount: number; activityCount: number; pendingAccountCount: number; aiConfigured: boolean; checkedAt: string };
 type Section = 'overview' | 'inventory' | 'orders' | 'approvals' | 'activity';
+type DashboardRole = 'admin' | 'owner';
 
 const sections: { id: Section; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -16,7 +17,9 @@ const sections: { id: Section; label: string }[] = [
   { id: 'activity', label: 'Activity log' },
 ];
 
-export function SystemAdminDashboard({ token }: { token: string }) {
+export function SystemAdminDashboard({ token, role = 'admin' }: { token: string; role?: DashboardRole }) {
+  const isOwner = role === 'owner';
+  const visibleSections = isOwner ? sections.map(item => item.id === 'activity' ? { ...item, label: 'Sales activity' } : item) : sections;
   const [section, setSection] = useState<Section>('overview');
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -42,10 +45,14 @@ export function SystemAdminDashboard({ token }: { token: string }) {
     setLoading(true); setError('');
     try {
       if (section === 'overview') {
-        const [healthData, orderData, productData] = await Promise.all([
-          api('/api/admin/system/health'), api('/api/store/orders'), api('/api/store/products'),
-        ]);
-        setHealth(healthData); setOrders(orderData.orders || []); setProducts(productData.products || []);
+        const [orderData, productData] = await Promise.all([api('/api/store/orders'), api('/api/store/products')]);
+        setOrders(orderData.orders || []); setProducts(productData.products || []);
+        if (isOwner) {
+          const [accountData, activityData] = await Promise.all([api('/api/auth/pending-accounts'), api('/api/activity')]);
+          setAccounts(accountData.accounts || []); setActivities(Array.isArray(activityData) ? activityData : []); setHealth(null);
+        } else {
+          setHealth(await api('/api/admin/system/health'));
+        }
       } else if (section === 'inventory') {
         const data = await api('/api/store/products'); setProducts(data.products || []);
       } else if (section === 'orders') {
@@ -58,7 +65,7 @@ export function SystemAdminDashboard({ token }: { token: string }) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load this section.');
     } finally { setLoading(false); }
-  }, [api, section]);
+  }, [api, isOwner, section]);
 
   useEffect(() => { void reload(); }, [reload]);
 
@@ -68,24 +75,25 @@ export function SystemAdminDashboard({ token }: { token: string }) {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'The action could not be completed.'); }
   };
 
-  const approve = (account: Account, role: 'sales' | 'admin') => mutate(() => api(`/api/auth/pending-accounts/${encodeURIComponent(account.id)}/approve`, { method: 'PUT', body: JSON.stringify({ role }) }), `${account.email} approved as ${role}.`);
+  const approve = (account: Account, approvedRole: 'sales' | 'admin') => mutate(() => api(`/api/auth/pending-accounts/${encodeURIComponent(account.id)}/approve`, { method: 'PUT', body: JSON.stringify({ role: approvedRole }) }), `${account.email} approved as ${approvedRole}.`);
   const reject = (account: Account) => mutate(() => api(`/api/auth/pending-accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE' }), `${account.email} request rejected.`);
 
   return <section className="sysadmin">
-    <div className="sysadmin-title"><div><p className="sysadmin-eyebrow">AURA · SYSTEM ADMINISTRATION</p><h2>Operations overview</h2><p>Manage the shared catalog, order flow, and staff access.</p></div><button className="sysadmin-button secondary" onClick={() => void reload()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button></div>
-    <nav className="sysadmin-tabs" aria-label="System administration sections">{sections.map(item => <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => { setSection(item.id); setNotice(''); setError(''); }}>{item.label}{item.id === 'approvals' && health?.pendingAccountCount ? <span className="tab-count">{health.pendingAccountCount}</span> : null}</button>)}</nav>
+    <div className="sysadmin-title"><div><p className="sysadmin-eyebrow">AURA · {isOwner ? 'OWNER OPERATIONS' : 'SYSTEM ADMINISTRATION'}</p><h2>Operations overview</h2><p>{isOwner ? 'Manage store operations, staff access, and sales activity.' : 'Manage the shared catalog, order flow, and staff access.'}</p></div><button className="sysadmin-button secondary" onClick={() => void reload()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button></div>
+    <nav className="sysadmin-tabs" aria-label={isOwner ? 'Owner operations sections' : 'System administration sections'}>{visibleSections.map(item => <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => { setSection(item.id); setNotice(''); setError(''); }}>{item.label}{item.id === 'approvals' && (isOwner ? accounts.length : health?.pendingAccountCount || 0) ? <span className="tab-count">{isOwner ? accounts.length : health?.pendingAccountCount}</span> : null}</button>)}</nav>
     {error && <div className="sysadmin-alert error" role="alert">{error}</div>}
     {notice && <div className="sysadmin-alert success" role="status">{notice}</div>}
     {loading && <p className="sysadmin-muted">Loading {sections.find(item => item.id === section)?.label.toLowerCase()}…</p>}
-    {!loading && section === 'overview' && <Overview health={health} products={products} orders={orders} />}
+    {!loading && section === 'overview' && <Overview role={role} health={health} products={products} orders={orders} accounts={accounts} activities={activities} />}
     {!loading && section === 'inventory' && <Inventory products={products} api={api} mutate={mutate} showForm={showProductForm} setShowForm={setShowProductForm} />}
     {!loading && section === 'orders' && <Orders orders={orders} api={api} mutate={mutate} />}
-    {!loading && section === 'approvals' && <Approvals accounts={accounts} approve={approve} reject={reject} api={api} mutate={mutate} />}
-    {!loading && section === 'activity' && <ActivityLog items={activities} />}
+    {!loading && section === 'approvals' && <Approvals role={role} accounts={accounts} approve={approve} reject={reject} api={api} mutate={mutate} />}
+    {!loading && section === 'activity' && <ActivityLog role={role} items={activities} />}
   </section>;
 }
 
-function Overview({ health, products, orders }: { health: Health | null; products: Product[]; orders: Order[] }) {
+function Overview({ role, health, products, orders, accounts, activities }: { role: DashboardRole; health: Health | null; products: Product[]; orders: Order[]; accounts: Account[]; activities: Activity[] }) {
+  const isOwner = role === 'owner';
   const lowStock = products.filter(product => product.stock < 5).length;
   const unpaidOnline = orders.filter(order => order.channel === 'online' && order.status === 'pending').length;
   const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -93,17 +101,18 @@ function Overview({ health, products, orders }: { health: Health | null; product
     <div className="sysadmin-metrics">
       <Metric label="Catalog items" value={products.length} detail={`${lowStock} with fewer than 5 in stock`} />
       <Metric label="Orders in view" value={orders.length} detail={`${unpaidOnline} online payments pending`} />
-      <Metric label="Active accounts" value={health?.userCount ?? '—'} detail={`${health?.pendingAccountCount ?? 0} awaiting approval`} />
-      <Metric label="Database latency" value={health ? `${health.databaseLatencyMs} ms` : '—'} detail={health?.database || 'Status unavailable'} />
+      <Metric label={isOwner ? 'Staff requests' : 'Active accounts'} value={isOwner ? accounts.length : health?.userCount ?? '—'} detail={isOwner ? 'awaiting owner review' : `${health?.pendingAccountCount ?? 0} awaiting approval`} />
+      <Metric label={isOwner ? 'Sales activity' : 'Database latency'} value={isOwner ? activities.length : health ? `${health.databaseLatencyMs} ms` : '—'} detail={isOwner ? 'recent recorded actions' : health?.database || 'Status unavailable'} />
     </div>
     <div className="sysadmin-columns">
       <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Recent orders</h3><p>Latest activity across online and POS channels</p></div></div>
         {orders.slice(0, 6).map(order => <div className="data-row" key={order.id}><div><strong>{order.customerName}</strong><small>{order.id} · {order.channel.toUpperCase()} · {new Date(order.createdAt).toLocaleString()}</small></div><div className="row-end"><strong>{money(order.total)}</strong><span className={`status status-${order.status}`}>{order.status}</span></div></div>)}
         {!orders.length && <p className="sysadmin-muted">No orders yet.</p>}
       </div>
-      <div className="sysadmin-panel"><div className="panel-heading"><div><h3>System health</h3><p>Runtime and service checks</p></div><span className={`status status-${health?.status || 'unknown'}`}>{health?.status || 'unknown'}</span></div>
-        <HealthLine label="Database" value={health?.database || '—'} /><HealthLine label="API process uptime" value={health ? `${Math.floor(health.uptimeSeconds / 3600)}h ${Math.floor((health.uptimeSeconds % 3600) / 60)}m` : '—'} /><HealthLine label="Memory used" value={health ? `${health.memoryUsedMb} MB` : '—'} /><HealthLine label="AI assistant" value={health ? health.aiConfigured ? 'Configured' : 'Not configured' : '—'} />
-      </div>
+      {isOwner ? <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Recent sales activity</h3><p>Owner access is limited to sales team activity.</p></div></div>{activities.slice(0, 6).map(item => <div className="data-row" key={item.id}><div><strong>{item.user}</strong><small>{item.action}</small></div><small>{new Date(item.timestamp).toLocaleString()}</small></div>)}{!activities.length && <p className="sysadmin-muted">No sales activity recorded yet.</p>}</div>
+        : <div className="sysadmin-panel"><div className="panel-heading"><div><h3>System health</h3><p>Runtime and service checks</p></div><span className={`status status-${health?.status || 'unknown'}`}>{health?.status || 'unknown'}</span></div>
+          <HealthLine label="Database" value={health?.database || '—'} /><HealthLine label="API process uptime" value={health ? `${Math.floor(health.uptimeSeconds / 3600)}h ${Math.floor((health.uptimeSeconds % 3600) / 60)}m` : '—'} /><HealthLine label="Memory used" value={health ? `${health.memoryUsedMb} MB` : '—'} /><HealthLine label="AI assistant" value={health ? health.aiConfigured ? 'Configured' : 'Not configured' : '—'} />
+        </div>}
     </div>
   </>;
 }
@@ -130,17 +139,18 @@ function Orders({ orders, api, mutate }: { orders: Order[]; api: (path: string, 
   return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>All orders</h3><p>Online and in-store orders from the shared order book.</p></div></div><div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Channel</th><th>Total</th><th>Status</th><th>Update</th></tr></thead><tbody>{orders.map(order => <tr key={order.id}><td><strong>{order.id}</strong><small>{new Date(order.createdAt).toLocaleString()}</small></td><td>{order.customerName}<small>{order.customerEmail}</small></td><td>{order.channel}</td><td>GH₵{order.total.toFixed(2)}</td><td><span className={`status status-${order.status}`}>{order.status}</span></td><td><select value={order.status} onChange={event => { const status = event.target.value; void mutate(() => api(`/api/store/orders/${encodeURIComponent(order.id)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }), `Order ${order.id} updated.`); }}>{allowedNext(order).map(status => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table></div>{!orders.length && <p className="sysadmin-muted">No orders to show.</p>}</div>;
 }
 
-function Approvals({ accounts, approve, reject, api, mutate }: { accounts: Account[]; approve: (account: Account, role: 'sales' | 'admin') => void; reject: (account: Account) => void; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void> }) {
+function Approvals({ role, accounts, approve, reject, api, mutate }: { role: DashboardRole; accounts: Account[]; approve: (account: Account, role: 'sales' | 'admin') => void; reject: (account: Account) => void; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const isOwner = role === 'owner';
   const [invite, setInvite] = useState({ name: '', email: '', role: 'sales' as 'sales' | 'customer' });
   const [showInvite, setShowInvite] = useState(false);
   const sendInvite = (event: React.FormEvent) => {
     event.preventDefault();
     void mutate(() => api('/api/admin/create-account', { method: 'POST', body: JSON.stringify(invite) }), `Invite sent to ${invite.email}.`).then(() => { setInvite({ name: '', email: '', role: 'sales' }); setShowInvite(false); });
   };
-  return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Staff access</h3><p>Review requests or send an invite. New users set their own password from the email link.</p></div><button className="sysadmin-button" onClick={() => setShowInvite(!showInvite)}>{showInvite ? 'Close invite' : 'Invite account'}</button></div>
-    {showInvite && <form className="product-form" onSubmit={sendInvite}><label>Full name<input required value={invite.name} onChange={event => setInvite({ ...invite, name: event.target.value })} /></label><label>Email<input required type="email" value={invite.email} onChange={event => setInvite({ ...invite, email: event.target.value })} /></label><label>Role<select value={invite.role} onChange={event => setInvite({ ...invite, role: event.target.value as 'sales' | 'customer' })}><option value="sales">Sales staff</option><option value="customer">Customer</option></select></label><button className="sysadmin-button">Send invite</button></form>}
-    <h4 className="subsection-title">Pending staff requests</h4>{accounts.map(account => <div className="data-row" key={account.id}><div><strong>{account.name}</strong><small>{account.email} · Requested {new Date(account.createdAt).toLocaleDateString()}</small></div><div className="row-actions"><button className="sysadmin-button" onClick={() => approve(account, 'sales')}>Approve sales</button><button className="sysadmin-button secondary" onClick={() => approve(account, 'admin')}>Approve admin</button><button className="sysadmin-button danger" onClick={() => reject(account)}>Reject</button></div></div>)}{!accounts.length && <p className="sysadmin-muted">No staff requests waiting for review.</p>}
+  return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>{isOwner ? 'Staff approvals and invitations' : 'Staff access'}</h3><p>{isOwner ? 'Invite and approve sales staff. They will set their own password from the email link.' : 'Review requests or send an invite. New users set their own password from the email link.'}</p></div><button className="sysadmin-button" onClick={() => setShowInvite(!showInvite)}>{showInvite ? 'Close invite' : 'Invite staff'}</button></div>
+    {showInvite && <form className="product-form" onSubmit={sendInvite}><label>Full name<input required value={invite.name} onChange={event => setInvite({ ...invite, name: event.target.value })} /></label><label>Email<input required type="email" value={invite.email} onChange={event => setInvite({ ...invite, email: event.target.value })} /></label>{!isOwner && <label>Role<select value={invite.role} onChange={event => setInvite({ ...invite, role: event.target.value as 'sales' | 'customer' })}><option value="sales">Sales staff</option><option value="customer">Customer</option></select></label>}{isOwner && <p className="sysadmin-muted">Invited role: Sales staff</p>}<button className="sysadmin-button">Send invite</button></form>}
+    <h4 className="subsection-title">Pending staff requests</h4>{accounts.map(account => <div className="data-row" key={account.id}><div><strong>{account.name}</strong><small>{account.email} · Requested {new Date(account.createdAt).toLocaleDateString()}</small></div><div className="row-actions"><button className="sysadmin-button" onClick={() => approve(account, 'sales')}>Approve sales</button>{!isOwner && <button className="sysadmin-button secondary" onClick={() => approve(account, 'admin')}>Approve admin</button>}<button className="sysadmin-button danger" onClick={() => reject(account)}>Reject</button></div></div>)}{!accounts.length && <p className="sysadmin-muted">No staff requests waiting for review.</p>}
   </div>;
 }
 
-function ActivityLog({ items }: { items: Activity[] }) { return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Recent activity</h3><p>Latest 200 recorded actions.</p></div></div>{items.map(item => <div className="data-row" key={item.id}><div><strong>{item.user} <span className="role-chip">{item.role}</span></strong><small>{item.action}</small></div><small>{new Date(item.timestamp).toLocaleString()}</small></div>)}{!items.length && <p className="sysadmin-muted">No activity recorded.</p>}</div>; }
+function ActivityLog({ role, items }: { role: DashboardRole; items: Activity[] }) { const isOwner = role === 'owner'; return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>{isOwner ? 'Sales activity' : 'Recent activity'}</h3><p>{isOwner ? 'Activity from sales staff.' : 'Latest 200 recorded actions.'}</p></div></div>{items.map(item => <div className="data-row" key={item.id}><div><strong>{item.user} <span className="role-chip">{item.role}</span></strong><small>{item.action}</small></div><small>{new Date(item.timestamp).toLocaleString()}</small></div>)}{!items.length && <p className="sysadmin-muted">No activity recorded.</p>}</div>; }

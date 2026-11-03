@@ -258,6 +258,7 @@ export async function registerSalesAccount(req: Request, res: Response) {
 export async function registerOwnerAccount(req: Request, res: Response) {
   try {
     await connectAuthDatabase();
+    const actor = (req as AuthenticatedRequest).user;
     const { name, email, password, role = 'sales' } = (req.body || {}) as {
       name?: string;
       email?: string;
@@ -269,13 +270,15 @@ export async function registerOwnerAccount(req: Request, res: Response) {
     if (!validIdentity({ name, email }) || (role !== 'sales' && role !== 'customer')) {
       return res.status(400).json({ error: 'Name, email and role are required' });
     }
+    if (actor?.role === 'owner' && role !== 'sales') {
+      return res.status(403).json({ error: 'Owner accounts may invite sales staff only' });
+    }
     const normalizedEmail = email.trim().toLowerCase();
     if (await findUserByEmail(normalizedEmail)) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
     // No password passed — createUser uses inviteUserByEmail instead.
     const user = await createUser({ name: name.trim(), email: normalizedEmail, role });
-    const actor = (req as AuthenticatedRequest).user;
     if (actor) await recordPrivilegedActivity(actor, `invited ${role} account ${normalizedEmail}`);
     return res.status(201).json({
       message: `Invite sent to ${normalizedEmail}. They will receive an email to set their own password.`,
@@ -361,7 +364,7 @@ async function deletePendingUser(id: string) {
   return true;
 }
 
-authRouter.get('/pending-accounts', requireAuth, requireRole('admin'), async (_req, res) => {
+authRouter.get('/pending-accounts', requireAuth, requireAnyRole('admin', 'owner'), async (_req, res) => {
   try {
     await connectAuthDatabase();
     return res.json({ accounts: (await listPendingUsers()).map(publicUser) });
@@ -371,7 +374,7 @@ authRouter.get('/pending-accounts', requireAuth, requireRole('admin'), async (_r
   }
 });
 
-authRouter.put('/pending-accounts/:id/approve', requireAuth, requireRole('admin'), async (req, res) => {
+authRouter.put('/pending-accounts/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const role = asSingleString(req.body?.role);
@@ -392,7 +395,7 @@ authRouter.put('/pending-accounts/:id/approve', requireAuth, requireRole('admin'
   }
 });
 
-authRouter.delete('/pending-accounts/:id', requireAuth, requireRole('admin'), async (req, res) => {
+authRouter.delete('/pending-accounts/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const userId = asSingleString(req.params.id);
@@ -407,7 +410,7 @@ authRouter.delete('/pending-accounts/:id', requireAuth, requireRole('admin'), as
   }
 });
 
-pendingAccountsRouter.get('/pending', requireAuth, requireRole('admin'), async (_req, res) => {
+pendingAccountsRouter.get('/pending', requireAuth, requireAnyRole('admin', 'owner'), async (_req, res) => {
   try {
     await connectAuthDatabase();
     return res.json((await listPendingUsers()).map(publicUser));
@@ -417,7 +420,7 @@ pendingAccountsRouter.get('/pending', requireAuth, requireRole('admin'), async (
   }
 });
 
-pendingAccountsRouter.patch('/:id/approve', requireAuth, requireRole('admin'), async (req, res) => {
+pendingAccountsRouter.patch('/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const role = asSingleString(req.body?.role);
@@ -425,6 +428,9 @@ pendingAccountsRouter.patch('/:id/approve', requireAuth, requireRole('admin'), a
     if (role !== 'admin' && role !== 'sales') return res.status(400).json({ error: 'Approved role must be admin or sales' });
     if (!userId) return res.status(400).json({ error: 'Pending account ID is required' });
     const actor = (req as AuthenticatedRequest).user;
+    if (actor?.role === 'owner' && role !== 'sales') {
+      return res.status(403).json({ error: 'Owner accounts may only approve sales staff' });
+    }
     if (actor?.role === 'owner' && role !== 'sales') {
       return res.status(403).json({ error: 'Owner accounts may only approve sales-person accounts' });
     }
@@ -437,7 +443,7 @@ pendingAccountsRouter.patch('/:id/approve', requireAuth, requireRole('admin'), a
   }
 });
 
-pendingAccountsRouter.delete('/:id', requireAuth, requireRole('admin'), async (req, res) => {
+pendingAccountsRouter.delete('/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const userId = asSingleString(req.params.id);
