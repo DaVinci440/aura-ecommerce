@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Barcode, CheckCircle2, CreditCard, ExternalLink, Minus, Plus, Search, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { CartItem, PaymentMethod, Product, ProductColor, ProductSize } from '../../types';
@@ -7,6 +7,7 @@ import { formatPrice } from '../../utils/currency';
 export const POSDashboard: React.FC = () => {
   const { currentUser, products, createPOSOrder, showNotification, refreshProducts } = useStore() as any;
   const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [amountReceived, setAmountReceived] = useState('');
@@ -15,7 +16,7 @@ export const POSDashboard: React.FC = () => {
   const [completedId, setCompletedId] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
 
-  const filtered = useMemo(() => products.filter((p: Product) => `${p.name} ${p.category} ${(p.tags||[]).join(' ')}`.toLowerCase().includes(query.toLowerCase())), [products, query]);
+  const filtered = useMemo(() => products.filter((p: Product) => `${p.id} ${p.name} ${p.category} ${(p.tags||[]).join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query]);
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const tax = Number((subtotal * 0.08).toFixed(2));
   const total = Number((subtotal + tax).toFixed(2));
@@ -44,6 +45,19 @@ export const POSDashboard: React.FC = () => {
     return next <= 0 ? [] : next > i.product.stock ? [i] : [{ ...i, quantity: next }];
   }));
 
+  const handleProductSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const scannedCode = query.trim().toLowerCase();
+    if (!scannedCode) return;
+    const match = products.find((product: Product) => product.id.toLowerCase() === scannedCode)
+      || products.find((product: Product) => product.name.trim().toLowerCase() === scannedCode);
+    if (!match) return showNotification('No product matches that scan. Search by name or scan the product ID.', 'error');
+    addProduct(match);
+    setQuery('');
+    searchInputRef.current?.focus();
+  };
+
   const completeSale = async () => {
     if (!cart.length) return showNotification('Add at least one product to the POS cart.', 'error');
     if (paymentMethod === 'cash' && received < total) return showNotification(`Cash received is ${formatPrice(received)}. The total is ${formatPrice(total)}.`, 'error');
@@ -63,7 +77,7 @@ export const POSDashboard: React.FC = () => {
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_430px] gap-5">
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-        <div className="p-4 border-b border-slate-200 flex gap-3"><div className="relative flex-1"><Search className="absolute left-3 top-3.5 w-4 h-4 text-slate-400"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products..." className="w-full pl-9 pr-3 py-2.5 border rounded-xl text-sm"/></div><button className="px-3 border rounded-xl text-slate-600"><Barcode className="w-5 h-5"/></button></div>
+        <div className="p-4 border-b border-slate-200 flex gap-3"><div className="relative flex-1"><Search className="absolute left-3 top-3.5 w-4 h-4 text-slate-400"/><input ref={searchInputRef} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={handleProductSearchKeyDown} placeholder="Search by name or scan product ID…" aria-label="Search or scan products" className="w-full pl-9 pr-3 py-2.5 border rounded-xl text-sm"/></div><button type="button" onClick={()=>searchInputRef.current?.focus()} aria-label="Focus barcode scanner input" title="Focus scanner input, then scan a product ID" className="px-3 border rounded-xl text-slate-600 hover:border-indigo-400 hover:text-indigo-700"><Barcode className="w-5 h-5"/></button></div>
         <div className="p-4 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 max-h-[70vh] overflow-y-auto">
           {filtered.map((p:Product)=><button key={p.id} onClick={()=>addProduct(p)} className="text-left border border-slate-200 rounded-xl overflow-hidden hover:border-indigo-400 hover:shadow-md transition bg-white disabled:opacity-50" disabled={p.stock===0}>
             <img src={p.imageUrl} className="w-full h-36 object-cover"/><div className="p-3"><p className="text-xs font-semibold text-slate-900 line-clamp-2">{p.name}</p><p className="text-sm font-bold text-indigo-700 mt-1">{formatPrice(p.price)}</p><p className={`text-[10px] mt-1 ${p.stock<5?'text-rose-600':'text-slate-500'}`}>{p.stock} in stock</p></div>

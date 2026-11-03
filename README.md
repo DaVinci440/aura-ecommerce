@@ -2,6 +2,10 @@
 
 Shared commerce platform for the customer website and the in-store POS.
 
+The from-scratch rebuild plan is in [docs/REBUILD_BLUEPRINT.md](./docs/REBUILD_BLUEPRINT.md). It keeps the current system and Supabase data intact while the replacement is developed alongside it.
+
+The replacement app scaffolds are under `apps/` and the shared API types are in `packages/contracts/`. Run the new customer shell with `npm run dev:storefront`, the staff shell with `npm run dev:pos`, and the transitional API with `npm run dev:api`. These are parallel rebuild entry points; the existing `npm run dev`, `npm run dev:website`, and `npm run server` commands remain available during migration.
+
 ## Two customer and staff experiences
 
 - **Customer website:** `website/` is its own React/Vite frontend. In production it is served at `/shop/`; run it during development with `npm run dev:website` (Vite port 5174).
