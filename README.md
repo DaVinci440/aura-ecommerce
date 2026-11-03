@@ -35,7 +35,7 @@ For a local installer, run `npm run build:pos:desktop`. Set `VITE_API_BASE_URL`,
 
 When online, staff can save a six-digit offline PIN from the POS sidebar. The app caches the catalog and register state locally, accepts sales during an outage, then syncs them when connectivity returns. Offline sales are device-local until they sync; sales that no longer match shared stock are flagged for review. Management screens and sales history require a connection. Each workstation keeps its own SQLite cache and queue.
 
-The GitHub Actions workflow `.github/workflows/pos-desktop.yml` builds Windows MSI/NSIS installers and a macOS DMG. Set the repository variables `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` for the packaged app to connect to the production services. macOS distribution outside local testing also requires Apple code signing and notarization credentials.
+The GitHub Actions workflow `.github/workflows/pos-desktop.yml` builds Windows MSI/NSIS installers and a macOS DMG when run manually. Enter the public API origin and Supabase publishable key in the workflow form; the Supabase project URL is already set. macOS distribution outside local testing also requires Apple code signing and notarization credentials.
 
 The staff frontend is a staff portal: unauthenticated visitors see staff sign-in, and customer accounts are sent to `/shop/`. Customer browsing, cart, and online checkout live in `website/` only.
 

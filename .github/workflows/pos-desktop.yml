@@ -1,12 +1,17 @@
+# cSpell:ignore nsis dtolnay tauri VITE
 name: Build Aura POS desktop installers
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'apps/pos/**'
-      - 'packages/contracts/**'
-      - '.github/workflows/pos-desktop.yml'
+    inputs:
+      api_base_url:
+        description: Public HTTPS API origin (for example https://shop.example.com)
+        required: true
+        type: string
+      supabase_publishable_key:
+        description: Supabase publishable key for the Aura project
+        required: true
+        type: string
 
 jobs:
   build:
@@ -31,9 +36,9 @@ jobs:
       - run: npm run tauri -- build --bundles ${{ matrix.bundle }}
         working-directory: apps/pos
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_SUPABASE_URL: 'https://jqlcifsvvfmfsmdiwwsf.supabase.co'
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key }}
       - uses: actions/upload-artifact@v4
         with:
           name: aura-pos-${{ matrix.name }}
