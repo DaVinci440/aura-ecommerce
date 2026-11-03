@@ -180,21 +180,31 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
   try { const b=req.body||{}, sb=getSupabaseClient(); let userId:null|string=null; const h=req.header('authorization'); if(h?.startsWith('Bearer ')){const {data,error}=await sb.auth.getUser(h.slice(7));if(error||!data.user)return res.status(401).json({error:'Invalid or expired session'});userId=data.user.id;}
     if(b.channel!=='online'&&b.channel!=='pos')return res.status(400).json({error:'Invalid order channel'});
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>50)return res.status(400).json({error:'Between 1 and 50 order items are required'});
-    if(typeof b.customerName!=='string'||!b.customerName.trim()||b.customerName.trim().length>120||!validEmail(b.customerEmail))return res.status(400).json({error:'A valid customer name and email are required'});
+    if(typeof b.customerName!=='string'||!b.customerName.trim()||b.customerName.trim().length>120||(b.channel==='pos'?(b.customerEmail!=null&&b.customerEmail!==''&&!validEmail(b.customerEmail)):!validEmail(b.customerEmail)))return res.status(400).json({error:b.channel==='pos'?'A customer name and valid optional email are required':'A valid customer name and email are required'});
     if(b.items.some((item:any)=>!validId(item?.productId)||!Number.isInteger(Number(item?.quantity))||Number(item.quantity)<1||Number(item.quantity)>50||(item.size!=null&&(typeof item.size!=='string'||item.size.length>40))||(item.color!=null&&(typeof item.color!=='string'||item.color.length>80)))) return res.status(400).json({error:'Order contains invalid product selections or quantities'});
     const address=b.shippingAddress||{};
     const addressFields=['fullName','street','city','state','zipCode','country','phone'];
     if(typeof address!=='object'||Array.isArray(address)||addressFields.some(key=>address[key]!==undefined&&(typeof address[key]!=='string'||address[key].length>300))) return res.status(400).json({error:'Shipping address contains invalid fields'});
     const method = b.paymentMethod;
     if (b.channel === 'pos' ? !['cash','card','mobile_money'].includes(method) : !['card','mobile_money'].includes(method)) return res.status(400).json({error:b.channel==='pos'?'Choose cash, card, or Mobile Money':'Choose card or Mobile Money'});
+    const discountRate = b.channel === 'pos' ? Number(b.discountRate ?? 0) : 0;
+    if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 100) return res.status(400).json({error:'Sale discount must be between 0% and 100%'});
+    const customerEmail = validEmail(b.customerEmail) ? b.customerEmail.trim().toLowerCase() : 'walk-in@pos.local';
     if (b.channel !== 'pos' && (!paystackSecret() || !process.env.APP_URL || process.env.APP_URL === 'MY_APP_URL')) return res.status(503).json({error:'Card and Mobile Money checkout is not configured yet'});
     const products=await sb.from('products').select('id,price').in('id',b.items.map((i:any)=>i.productId));
     if(products.error)throw products.error;
     if(!products.data||products.data.length!==new Set(b.items.map((i:any)=>i.productId)).size)return res.status(400).json({error:'Order contains an unavailable product'});
     const subtotal=products.data.reduce((sum:any,p:any)=>sum+Number(p.price)*b.items.filter((item:any)=>item.productId===p.id).reduce((qty:number,item:any)=>qty+Number(item.quantity),0),0);
     const shipping=b.channel==='pos'?0:(subtotal>=150?0:15);
+    const discount=Number((subtotal*discountRate/100).toFixed(2));
+    const tax=Number((Math.max(0,subtotal-discount)*0.08).toFixed(2));
+    const totalDue=Number((subtotal+shipping+tax-discount).toFixed(2));
+    const tenderedAmount=b.channel==='pos'&&method==='cash'?Number(b.amountReceived):null;
+    if(b.channel==='pos'&&method==='cash'&&(!Number.isFinite(tenderedAmount)||tenderedAmount!<totalDue))return res.status(400).json({error:`Cash received must be at least ${totalDue.toFixed(2)}`});
+    if(b.channel==='pos'&&method!=='cash'&&b.amountReceived!=null)return res.status(400).json({error:'Cash received is only used for cash sales'});
+    const changeDue=tenderedAmount==null?0:Number((tenderedAmount-totalDue).toFixed(2));
     const safeAddress=Object.fromEntries(addressFields.filter(key=>typeof address[key]==='string').map(key=>[key,address[key].trim()]));
-    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:b.customerEmail.trim().toLowerCase(),p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending'},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:0,p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
+    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:customerEmail,p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending',method:b.channel==='pos'?method:undefined,discount_rate:b.channel==='pos'?discountRate:undefined,tendered_amount:tenderedAmount,change_due:b.channel==='pos'?changeDue:undefined},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:discount,p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
     if(r.error) {
       const conflict=/insufficient stock|product .* not found/i.test(r.error.message);
       if (!conflict) console.error('Order database operation failed:', r.error);
