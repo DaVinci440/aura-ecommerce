@@ -113,6 +113,71 @@ storeRouter.delete('/categories/:slug', requireAuth, requireAnyRole('admin','own
   }
 });
 
+async function registerExpectedCash(session: { id: string; opening_cash: number | string }) {
+  const {data,error}=await getSupabaseClient().from('orders').select('total')
+    .eq('channel','pos').eq('payment_method','cash')
+    .contains('payment_details',{register_session_id:session.id});
+  if(error) throw error;
+  return Number(session.opening_cash)+(data||[]).reduce((sum:any,order:any)=>sum+Number(order.total),0);
+}
+
+storeRouter.get('/register-session',requireAuth,staffRoles,async(_req,res)=>{
+  try {
+    const {data,error}=await getSupabaseClient().from('register_sessions')
+      .select('id,register_name,opened_by,opened_at,opening_cash')
+      .eq('register_name','Main register').is('closed_at',null).maybeSingle();
+    if(error) throw error;
+    if(!data) return res.json({session:null});
+    return res.json({session:{id:data.id,registerName:data.register_name,openedBy:data.opened_by,openedAt:data.opened_at,openingCash:Number(data.opening_cash),expectedCash:await registerExpectedCash(data)}});
+  } catch(error) {
+    console.error('Register status failed:',error);
+    return res.status(503).json({error:'Register status is unavailable'});
+  }
+});
+
+storeRouter.post('/register-session/open',requireAuth,staffRoles,async(req,res)=>{
+  const openingCash=Number(req.body?.openingCash);
+  if(!Number.isFinite(openingCash)||openingCash<0||openingCash>9999999999.99) return res.status(400).json({error:'Enter a valid opening cash amount'});
+  try {
+    const actor=(req as AuthenticatedRequest).user!;
+    const {data,error}=await getSupabaseClient().from('register_sessions')
+      .insert({register_name:'Main register',opened_by:actor.id,opening_cash:openingCash})
+      .select('id,register_name,opened_by,opened_at,opening_cash').single();
+    if(error) {
+      if(error.code==='23505') return res.status(409).json({error:'The main register is already open'});
+      throw error;
+    }
+    return res.status(201).json({session:{id:data.id,registerName:data.register_name,openedBy:data.opened_by,openedAt:data.opened_at,openingCash:Number(data.opening_cash),expectedCash:Number(data.opening_cash)}});
+  } catch(error) {
+    console.error('Register open failed:',error);
+    return res.status(503).json({error:'Could not open the register'});
+  }
+});
+
+storeRouter.post('/register-session/:id/close',requireAuth,staffRoles,async(req,res)=>{
+  const closingCash=Number(req.body?.closingCash);
+  if(!Number.isFinite(closingCash)||closingCash<0||closingCash>9999999999.99) return res.status(400).json({error:'Enter a valid closing cash amount'});
+  try {
+    const sb=getSupabaseClient();
+    const actor=(req as AuthenticatedRequest).user!;
+    const {data:session,error:sessionError}=await sb.from('register_sessions')
+      .select('id,register_name,opened_by,opened_at,opening_cash')
+      .eq('id',req.params.id).is('closed_at',null).maybeSingle();
+    if(sessionError) throw sessionError;
+    if(!session) return res.status(404).json({error:'This register session is already closed'});
+    if(!['owner','admin'].includes(actor.role)&&session.opened_by!==actor.id) return res.status(403).json({error:'Only the staff member who opened this register or a manager can close it'});
+    const expectedCash=await registerExpectedCash(session);
+    const {data,error}=await sb.from('register_sessions').update({closed_by:actor.id,closed_at:new Date().toISOString(),closing_cash:closingCash,expected_cash:expectedCash,cash_variance:Number((closingCash-expectedCash).toFixed(2))})
+      .eq('id',session.id).is('closed_at',null).select('id,register_name,opened_at,opening_cash,closed_at,closing_cash,expected_cash,cash_variance').maybeSingle();
+    if(error) throw error;
+    if(!data) return res.status(409).json({error:'This register was closed by another staff member'});
+    return res.json({session:{id:data.id,registerName:data.register_name,openedAt:data.opened_at,openingCash:Number(data.opening_cash),closedAt:data.closed_at,closingCash:Number(data.closing_cash),expectedCash:Number(data.expected_cash),cashVariance:Number(data.cash_variance)}});
+  } catch(error) {
+    console.error('Register close failed:',error);
+    return res.status(503).json({error:'Could not close the register'});
+  }
+});
+
 storeRouter.post('/uploads/product-image',imageUploadRateLimit,requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{
   try {
     const contentType=req.body?.contentType;
@@ -187,6 +252,14 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
     if(typeof address!=='object'||Array.isArray(address)||addressFields.some(key=>address[key]!==undefined&&(typeof address[key]!=='string'||address[key].length>300))) return res.status(400).json({error:'Shipping address contains invalid fields'});
     const method = b.paymentMethod;
     if (b.channel === 'pos' ? !['cash','card','mobile_money'].includes(method) : !['card','mobile_money'].includes(method)) return res.status(400).json({error:b.channel==='pos'?'Choose cash, card, or Mobile Money':'Choose card or Mobile Money'});
+    let registerSessionId: string | null = null;
+    if (b.channel === 'pos') {
+      const {data:registerSession,error:registerError}=await sb.from('register_sessions').select('id')
+        .eq('register_name','Main register').is('closed_at',null).maybeSingle();
+      if(registerError) throw registerError;
+      if(!registerSession) return res.status(409).json({error:'Open the main register before completing a POS sale'});
+      registerSessionId=registerSession.id;
+    }
     const discountRate = b.channel === 'pos' ? Number(b.discountRate ?? 0) : 0;
     if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 100) return res.status(400).json({error:'Sale discount must be between 0% and 100%'});
     const customerEmail = validEmail(b.customerEmail) ? b.customerEmail.trim().toLowerCase() : 'walk-in@pos.local';
@@ -204,7 +277,7 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
     if(b.channel==='pos'&&method!=='cash'&&b.amountReceived!=null)return res.status(400).json({error:'Cash received is only used for cash sales'});
     const changeDue=tenderedAmount==null?0:Number((tenderedAmount-totalDue).toFixed(2));
     const safeAddress=Object.fromEntries(addressFields.filter(key=>typeof address[key]==='string').map(key=>[key,address[key].trim()]));
-    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:customerEmail,p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending',method:b.channel==='pos'?method:undefined,discount_rate:b.channel==='pos'?discountRate:undefined,tendered_amount:tenderedAmount,change_due:b.channel==='pos'?changeDue:undefined},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:discount,p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
+    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:customerEmail,p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending',method:b.channel==='pos'?method:undefined,register_session_id:registerSessionId,discount_rate:b.channel==='pos'?discountRate:undefined,tendered_amount:tenderedAmount,change_due:b.channel==='pos'?changeDue:undefined},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:discount,p_items:b.items.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null}))});
     if(r.error) {
       const conflict=/insufficient stock|product .* not found/i.test(r.error.message);
       if (!conflict) console.error('Order database operation failed:', r.error);
