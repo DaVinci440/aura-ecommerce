@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Clock3, Eye, RefreshCw, ShieldCheck, ShoppingBag, UserCheck } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { OperationsConsole } from '../admin/OperationsConsole';
@@ -50,7 +50,7 @@ export const OwnerDashboard: React.FC = () => {
             <p className="text-xs uppercase tracking-[0.2em] text-indigo-300 font-semibold">Owner monitoring portal</p>
             <h1 className="text-3xl font-serif font-bold mt-2">Sales Activity Overview</h1>
             <p className="text-sm text-slate-300 mt-2 max-w-2xl">
-              Monitor what sales staff are doing, and manage store inventory, uploads, analytics, and order fulfillment — without access to system specifications or developer tools.
+              Monitor what sales staff are doing, and manage store inventory, uploads, analytics, and order fulfillment â€” without access to system specifications or developer tools.
             </p>
           </div>
           <button onClick={() => void load()} className="px-4 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 rounded-xl text-xs font-semibold flex items-center gap-2">
@@ -108,7 +108,7 @@ export const OwnerDashboard: React.FC = () => {
       </div>
 
       {/* Store operations: inventory, drag-and-drop uploader, analytics, and
-          order fulfillment — same console the System Administrator uses,
+          order fulfillment â€” same console the System Administrator uses,
           minus the system-admin-only tools (handled by the audience prop). */}
       <div className="mt-10">
         <OperationsConsole audience="owner" />
@@ -123,3 +123,4 @@ const Metric: React.FC<{ icon: React.ReactNode; label: string; value: number }> 
     <div><p className="text-xs text-slate-500">{label}</p><p className="text-2xl font-semibold text-slate-900">{value}</p></div>
   </div>
 );
+

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+﻿import React, { useState, useRef, useEffect } from 'react';
 import { 
   SlidersHorizontal, 
   Package, 
@@ -159,7 +159,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
 
   // Defense-in-depth RBAC check: this console renders for either an admin
   // viewing the full system-admin experience or an owner viewing the
-  // store-operations experience — block anyone whose actual role doesn't
+  // store-operations experience â€” block anyone whose actual role doesn't
   // match what this instance was rendered for (and block non-staff outright).
   const isAuthorizedForAudience =
     (audience === 'admin' && currentUser?.role === 'admin') ||
@@ -357,7 +357,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
         <div className="relative z-10">
           <div className="flex items-center space-x-2.5 text-indigo-400 text-xs font-bold uppercase tracking-wider mb-2">
             <BrandEmblem className="w-4 h-4 text-indigo-400" color="#818CF8" />
-            <span>Modest &amp; Stylish by Ohemaaba • {audience === 'admin' ? 'System Admin Portal' : 'Owner Operations Portal'}</span>
+            <span>Modest &amp; Stylish by Ohemaaba â€¢ {audience === 'admin' ? 'System Admin Portal' : 'Owner Operations Portal'}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-white tracking-tight">
             {audience === 'admin' ? 'System Administration & Real-Time Operations' : 'Store Operations & Real-Time Inventory'}
@@ -565,7 +565,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                         </span>
                       </td>
 
-                      {/* Price in GH₵ */}
+                      {/* Price in GHâ‚µ */}
                       <td className="p-4 font-mono font-bold text-slate-900">
                         {formatPrice(product.price)}
                       </td>
@@ -725,11 +725,11 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                     Drag &amp; drop garment photo here, or <span className="text-indigo-600 underline">browse files</span>
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    PNG, JPEG, WebP up to 2 MB • Uploaded images are served from Supabase Storage
+                    PNG, JPEG, WebP up to 2 MB â€¢ Uploaded images are served from Supabase Storage
                   </p>
                 </div>
 
-                {isUploadingImage && <p className="text-xs font-semibold text-indigo-700">Uploading securely…</p>}
+                {isUploadingImage && <p className="text-xs font-semibold text-indigo-700">Uploading securelyâ€¦</p>}
                 {uploadedFileName && (
                   <div className="inline-flex items-center space-x-2 bg-white px-3 py-1.5 rounded-full border border-slate-200 text-xs text-slate-700 shadow-xs">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -870,7 +870,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                 className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition shadow-md flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 <Upload className="w-4 h-4" />
-                <span>{isUploadingImage ? 'Wait for image upload…' : 'Publish Garment to Catalog'}</span>
+                <span>{isUploadingImage ? 'Wait for image uploadâ€¦' : 'Publish Garment to Catalog'}</span>
               </button>
             </form>
           </div>
@@ -921,7 +921,7 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
                 </div>
               </div>
 
-              {/* JSON Payload Preview (Matches Specification) — technical/
+              {/* JSON Payload Preview (Matches Specification) â€” technical/
                   developer detail, hidden from the owner audience */}
               {audience === 'admin' && (
                 <div className="bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-[11px] space-y-2">
@@ -1464,3 +1464,6 @@ export const OperationsConsole: React.FC<{ audience: 'admin' | 'owner' }> = ({ a
     </div>
   );
 };
+
+
+

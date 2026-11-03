@@ -1,4 +1,4 @@
-// src/context/StoreContext.tsx
+﻿// src/context/StoreContext.tsx
 import React, { createContext, useContext, useState, useCallback, useMemo, useEffect, ReactNode } from "react";
 import {
   User, Role, Product, ProductCategory, ProductSize, ProductColor, ProductReview,
@@ -25,7 +25,7 @@ export interface MfaEnrollment {
 
 // ---------------------------------------------------------------------------
 // JWT decoding for the JWT Inspector panel. This only base64url-decodes the
-// header/payload for DISPLAY purposes — it does not verify the signature.
+// header/payload for DISPLAY purposes â€” it does not verify the signature.
 // Signature verification happens server-side; this is purely a dev/demo tool.
 // ---------------------------------------------------------------------------
 function decodeJwt(token: string): DecodedToken | null {
@@ -413,7 +413,7 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
 
   const verify2FA = useCallback(async (code: string) => {
     if (!tempFactorId) {
-      showNotification("Your MFA challenge expired — please sign in again.", "error");
+      showNotification("Your MFA challenge expired â€” please sign in again.", "error");
       setAuthStep("login");
       return false;
     }
@@ -831,7 +831,7 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
   }, [apiHeaders, refreshProducts]);
 
   // =====================================================================
-  // AI stylist chat — calls the real /api/chat endpoint (backend/server.ts)
+  // AI stylist chat â€” calls the real /api/chat endpoint (backend/server.ts)
   // =====================================================================
 
   const sendChatMessage = useCallback(async (text: string) => {
@@ -947,3 +947,6 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 };
+
+
+

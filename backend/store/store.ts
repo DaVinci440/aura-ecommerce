@@ -1,4 +1,4 @@
-import express, { type RequestHandler } from 'express';
+﻿import express, { type RequestHandler } from 'express';
 import { getSupabaseClient } from '../supabase';
 import { AuthenticatedRequest, requireAuth, requireAnyRole } from '../auth/auth';
 import { imageUploadRateLimit, orderRateLimit } from '../security';
@@ -198,3 +198,4 @@ storeRouter.patch('/orders/:id/status',requireAuth,staffRoles,async(req,res)=>{
 });
 
 storeRouter.get('/inventory',requireAuth,staffRoles,async(_req,res)=>{const {data,error}=await getSupabaseClient().from('products').select('id,name,stock,price,image_url').order('name');if(error)return res.status(503).json({error:'Inventory service is unavailable'});res.json({inventory:data||[]});});
+

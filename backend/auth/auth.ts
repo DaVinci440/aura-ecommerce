@@ -361,7 +361,7 @@ async function deletePendingUser(id: string) {
   return true;
 }
 
-authRouter.get('/pending-accounts', requireAuth, requireAnyRole('admin', 'owner'), async (_req, res) => {
+authRouter.get('/pending-accounts', requireAuth, requireRole('admin'), async (_req, res) => {
   try {
     await connectAuthDatabase();
     return res.json({ accounts: (await listPendingUsers()).map(publicUser) });
@@ -371,7 +371,7 @@ authRouter.get('/pending-accounts', requireAuth, requireAnyRole('admin', 'owner'
   }
 });
 
-authRouter.put('/pending-accounts/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
+authRouter.put('/pending-accounts/:id/approve', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const role = asSingleString(req.body?.role);
@@ -392,7 +392,7 @@ authRouter.put('/pending-accounts/:id/approve', requireAuth, requireAnyRole('adm
   }
 });
 
-authRouter.delete('/pending-accounts/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
+authRouter.delete('/pending-accounts/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const userId = asSingleString(req.params.id);
@@ -407,7 +407,7 @@ authRouter.delete('/pending-accounts/:id', requireAuth, requireAnyRole('admin', 
   }
 });
 
-pendingAccountsRouter.get('/pending', requireAuth, requireAnyRole('admin', 'owner'), async (_req, res) => {
+pendingAccountsRouter.get('/pending', requireAuth, requireRole('admin'), async (_req, res) => {
   try {
     await connectAuthDatabase();
     return res.json((await listPendingUsers()).map(publicUser));
@@ -417,7 +417,7 @@ pendingAccountsRouter.get('/pending', requireAuth, requireAnyRole('admin', 'owne
   }
 });
 
-pendingAccountsRouter.patch('/:id/approve', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
+pendingAccountsRouter.patch('/:id/approve', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const role = asSingleString(req.body?.role);
@@ -437,7 +437,7 @@ pendingAccountsRouter.patch('/:id/approve', requireAuth, requireAnyRole('admin',
   }
 });
 
-pendingAccountsRouter.delete('/:id', requireAuth, requireAnyRole('admin', 'owner'), async (req, res) => {
+pendingAccountsRouter.delete('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await connectAuthDatabase();
     const userId = asSingleString(req.params.id);
