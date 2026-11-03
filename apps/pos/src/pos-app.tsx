@@ -1,10 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import type { CatalogProduct, SessionProfile } from '../../../packages/contracts/src/index';
+
+const SystemAdminDashboard = React.lazy(() => import('./system-admin-dashboard').then(module => ({ default: module.SystemAdminDashboard })));
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+let supabaseClient: any = null;
+
+async function getSupabaseClient() {
+  if (supabaseClient) return supabaseClient;
+  if (!supabaseUrl || !supabaseKey) return null;
+  const { createClient } = await import('@supabase/supabase-js');
+  supabaseClient = createClient(supabaseUrl, supabaseKey);
+  return supabaseClient;
+}
 
 export function PosApp() {
   const [profile, setProfile] = useState<SessionProfile | null>(null);
@@ -13,6 +22,7 @@ export function PosApp() {
   const [query, setQuery] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [workspace, setWorkspace] = useState<'pos' | 'admin'>('pos');
 
   useEffect(() => {
     const token = sessionStorage.getItem('aura_staff_token');
@@ -20,6 +30,7 @@ export function PosApp() {
     fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
       .then(response => response.ok ? response.json() : Promise.reject())
       .then(data => {
+        if (data.requiresMfa) throw new Error('Complete multi-factor authentication in the existing staff portal, then sign in here again.');
         if (!['admin', 'owner', 'sales'].includes(data.user?.role)) throw new Error('Staff access required');
         setProfile(data.user);
       })
@@ -36,6 +47,7 @@ export function PosApp() {
 
   if (!profile) return <main className="signin"><form onSubmit={async event => {
     event.preventDefault();
+    const supabase = await getSupabaseClient();
     if (!supabase) return setMessage('Staff sign-in is not configured. Check the Supabase browser environment variables.');
     setMessage('Signing in…');
     const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
@@ -43,13 +55,13 @@ export function PosApp() {
     sessionStorage.setItem('aura_staff_token', data.session.access_token);
     const response = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${data.session.access_token}` } });
     const result = await response.json();
-    if (!response.ok || !['admin', 'owner', 'sales'].includes(result.user?.role)) {
+    if (!response.ok || result.requiresMfa || !['admin', 'owner', 'sales'].includes(result.user?.role)) {
       await supabase.auth.signOut();
       sessionStorage.removeItem('aura_staff_token');
-      return setMessage('This account does not have active staff access.');
+      return setMessage(result.requiresMfa ? 'Complete multi-factor authentication in the existing staff portal, then sign in here again.' : 'This account does not have active staff access.');
     }
     setProfile(result.user);
   }}><p>AURA · STAFF OPERATIONS</p><h1>Staff sign in</h1><label>Email<input type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label><button>Continue</button><small>{message || 'Use your existing staff account.'}</small></form></main>;
 
-  return <main className="pos"><header><div><p>AURA · STAFF OPERATIONS</p><h1>Store POS</h1><span>Signed in as {profile.name}</span></div><button onClick={async () => { await supabase?.auth.signOut(); sessionStorage.removeItem('aura_staff_token'); setProfile(null); }}>Sign out</button></header><section className="register"><div className="catalog"><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, SKU or scan code" aria-label="Find a product" /><div className="products">{filtered.map(product => <article key={product.id}><img src={product.imageUrl} alt="" /><h2>{product.name}</h2><p>GH₵{product.price.toFixed(2)} · {product.stock} in stock</p></article>)}</div></div><aside><h2>Current sale</h2><p>The catalog is connected to the shared API. Cart and checkout are the next POS milestone.</p></aside></section></main>;
+  return <main className="pos"><header><div><p>AURA · STAFF OPERATIONS</p><h1>{workspace === 'admin' ? 'System Admin' : 'Store POS'}</h1><span>Signed in as {profile.name}</span></div><div className="pos-header-actions">{profile.role === 'admin' && <button className="workspace-switch" onClick={() => setWorkspace(workspace === 'admin' ? 'pos' : 'admin')}>{workspace === 'admin' ? 'Open POS' : 'System Admin'}</button>}<button onClick={async () => { const supabase = await getSupabaseClient(); await supabase?.auth.signOut(); sessionStorage.removeItem('aura_staff_token'); setProfile(null); }}>Sign out</button></div></header>{workspace === 'admin' && profile.role === 'admin' ? <Suspense fallback={<p className="sysadmin-muted">Loading system administration…</p>}><SystemAdminDashboard token={sessionStorage.getItem('aura_staff_token') || ''} /></Suspense> : <section className="register"><div className="catalog"><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, SKU or scan code" aria-label="Find a product" /><div className="products">{filtered.map(product => <article key={product.id}><img src={product.imageUrl} alt="" /><h2>{product.name}</h2><p>GH₵{product.price.toFixed(2)} · {product.stock} in stock</p></article>)}</div></div><aside><h2>Current sale</h2><p>The catalog is connected to the shared API. Cart and checkout are the next POS milestone.</p></aside></section>}</main>;
 }

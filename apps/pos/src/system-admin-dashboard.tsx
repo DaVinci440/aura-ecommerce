@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useState } from 'react';
+import './system-admin-dashboard.css';
+
+type Product = { id: string; name: string; category: string; price: number; stock: number; imageUrl: string; sizes: string[]; colors: string[] };
+type Order = { id: string; customerName: string; customerEmail: string; channel: 'online' | 'pos'; total: number; status: string; createdAt: string; items: { productName: string; quantity: number }[] };
+type Account = { id: string; name: string; email: string; role: string; createdAt: string };
+type Activity = { id: string; user: string; role: string; action: string; timestamp: string };
+type Health = { status: string; uptimeSeconds: number; nodeVersion: string; memoryUsedMb: number; memoryTotalMb: number; database: string; databaseLatencyMs: number; userCount: number; activityCount: number; pendingAccountCount: number; aiConfigured: boolean; checkedAt: string };
+type Section = 'overview' | 'inventory' | 'orders' | 'approvals' | 'activity';
+
+const sections: { id: Section; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'inventory', label: 'Inventory' },
+  { id: 'orders', label: 'Orders' },
+  { id: 'approvals', label: 'Staff approvals' },
+  { id: 'activity', label: 'Activity log' },
+];
+
+export function SystemAdminDashboard({ token }: { token: string }) {
+  const [section, setSection] = useState<Section>('overview');
+  const [products, setProducts] = useState<Product[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [showProductForm, setShowProductForm] = useState(false);
+
+  const api = useCallback(async (path: string, init: RequestInit = {}) => {
+    const response = await fetch(path, {
+      ...init,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
+    });
+    const payload = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) throw new Error(payload?.error || `Request failed (${response.status})`);
+    return payload;
+  }, [token]);
+
+  const reload = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      if (section === 'overview') {
+        const [healthData, orderData, productData] = await Promise.all([
+          api('/api/admin/system/health'), api('/api/store/orders'), api('/api/store/products'),
+        ]);
+        setHealth(healthData); setOrders(orderData.orders || []); setProducts(productData.products || []);
+      } else if (section === 'inventory') {
+        const data = await api('/api/store/products'); setProducts(data.products || []);
+      } else if (section === 'orders') {
+        const data = await api('/api/store/orders'); setOrders(data.orders || []);
+      } else if (section === 'approvals') {
+        const data = await api('/api/auth/pending-accounts'); setAccounts(data.accounts || []);
+      } else {
+        const data = await api('/api/activity'); setActivities(Array.isArray(data) ? data : []);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load this section.');
+    } finally { setLoading(false); }
+  }, [api, section]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  const mutate = async (operation: () => Promise<unknown>, success: string) => {
+    setNotice(''); setError('');
+    try { await operation(); setNotice(success); await reload(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'The action could not be completed.'); }
+  };
+
+  const approve = (account: Account, role: 'sales' | 'admin') => mutate(() => api(`/api/auth/pending-accounts/${encodeURIComponent(account.id)}/approve`, { method: 'PUT', body: JSON.stringify({ role }) }), `${account.email} approved as ${role}.`);
+  const reject = (account: Account) => mutate(() => api(`/api/auth/pending-accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE' }), `${account.email} request rejected.`);
+
+  return <section className="sysadmin">
+    <div className="sysadmin-title"><div><p className="sysadmin-eyebrow">AURA · SYSTEM ADMINISTRATION</p><h2>Operations overview</h2><p>Manage the shared catalog, order flow, and staff access.</p></div><button className="sysadmin-button secondary" onClick={() => void reload()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button></div>
+    <nav className="sysadmin-tabs" aria-label="System administration sections">{sections.map(item => <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => { setSection(item.id); setNotice(''); setError(''); }}>{item.label}{item.id === 'approvals' && health?.pendingAccountCount ? <span className="tab-count">{health.pendingAccountCount}</span> : null}</button>)}</nav>
+    {error && <div className="sysadmin-alert error" role="alert">{error}</div>}
+    {notice && <div className="sysadmin-alert success" role="status">{notice}</div>}
+    {loading && <p className="sysadmin-muted">Loading {sections.find(item => item.id === section)?.label.toLowerCase()}…</p>}
+    {!loading && section === 'overview' && <Overview health={health} products={products} orders={orders} />}
+    {!loading && section === 'inventory' && <Inventory products={products} api={api} mutate={mutate} showForm={showProductForm} setShowForm={setShowProductForm} />}
+    {!loading && section === 'orders' && <Orders orders={orders} api={api} mutate={mutate} />}
+    {!loading && section === 'approvals' && <Approvals accounts={accounts} approve={approve} reject={reject} api={api} mutate={mutate} />}
+    {!loading && section === 'activity' && <ActivityLog items={activities} />}
+  </section>;
+}
+
+function Overview({ health, products, orders }: { health: Health | null; products: Product[]; orders: Order[] }) {
+  const lowStock = products.filter(product => product.stock < 5).length;
+  const unpaidOnline = orders.filter(order => order.channel === 'online' && order.status === 'pending').length;
+  const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return <>
+    <div className="sysadmin-metrics">
+      <Metric label="Catalog items" value={products.length} detail={`${lowStock} with fewer than 5 in stock`} />
+      <Metric label="Orders in view" value={orders.length} detail={`${unpaidOnline} online payments pending`} />
+      <Metric label="Active accounts" value={health?.userCount ?? '—'} detail={`${health?.pendingAccountCount ?? 0} awaiting approval`} />
+      <Metric label="Database latency" value={health ? `${health.databaseLatencyMs} ms` : '—'} detail={health?.database || 'Status unavailable'} />
+    </div>
+    <div className="sysadmin-columns">
+      <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Recent orders</h3><p>Latest activity across online and POS channels</p></div></div>
+        {orders.slice(0, 6).map(order => <div className="data-row" key={order.id}><div><strong>{order.customerName}</strong><small>{order.id} · {order.channel.toUpperCase()} · {new Date(order.createdAt).toLocaleString()}</small></div><div className="row-end"><strong>{money(order.total)}</strong><span className={`status status-${order.status}`}>{order.status}</span></div></div>)}
+        {!orders.length && <p className="sysadmin-muted">No orders yet.</p>}
+      </div>
+      <div className="sysadmin-panel"><div className="panel-heading"><div><h3>System health</h3><p>Runtime and service checks</p></div><span className={`status status-${health?.status || 'unknown'}`}>{health?.status || 'unknown'}</span></div>
+        <HealthLine label="Database" value={health?.database || '—'} /><HealthLine label="API process uptime" value={health ? `${Math.floor(health.uptimeSeconds / 3600)}h ${Math.floor((health.uptimeSeconds % 3600) / 60)}m` : '—'} /><HealthLine label="Memory used" value={health ? `${health.memoryUsedMb} MB` : '—'} /><HealthLine label="AI assistant" value={health ? health.aiConfigured ? 'Configured' : 'Not configured' : '—'} />
+      </div>
+    </div>
+  </>;
+}
+
+function Metric({ label, value, detail }: { label: string; value: number | string; detail: string }) { return <article className="sysadmin-metric"><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>; }
+function HealthLine({ label, value }: { label: string; value: string }) { return <div className="health-line"><span>{label}</span><strong>{value}</strong></div>; }
+
+function Inventory({ products, api, mutate, showForm, setShowForm }: { products: Product[]; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void>; showForm: boolean; setShowForm: (show: boolean) => void }) {
+  const [stocks, setStocks] = useState<Record<string, string>>({});
+  const [form, setForm] = useState({ name: '', description: '', category: 'dresses', price: '', stock: '', imageUrl: '', sizes: '', colors: '' });
+  const saveStock = (product: Product) => mutate(() => api(`/api/store/products/${encodeURIComponent(product.id)}`, { method: 'PUT', body: JSON.stringify({ stock: Number(stocks[product.id] ?? product.stock) }) }), `${product.name} stock updated.`);
+  const create = (event: React.FormEvent) => {
+    event.preventDefault();
+    void mutate(() => api('/api/store/products', { method: 'POST', body: JSON.stringify({ ...form, price: Number(form.price), stock: Number(form.stock), sizes: form.sizes.split(',').map(v => v.trim()).filter(Boolean), colors: form.colors.split(',').map(v => v.trim()).filter(Boolean), tags: [] }) }), `${form.name} added to the catalog.`).then(() => { setForm({ name: '', description: '', category: 'dresses', price: '', stock: '', imageUrl: '', sizes: '', colors: '' }); setShowForm(false); });
+  };
+  return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Product inventory</h3><p>Stock changes are shared with the customer website.</p></div><button className="sysadmin-button" onClick={() => setShowForm(!showForm)}>{showForm ? 'Close form' : 'Add product'}</button></div>
+    {showForm && <form className="product-form" onSubmit={create}><label>Product name<input required maxLength={160} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><label>Category<select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}><option value="dresses">Dresses</option><option value="tops">Tops</option><option value="bottoms">Bottoms</option><option value="outerwear">Outerwear</option><option value="accessories">Accessories</option></select></label><label>Price (GH₵)<input required type="number" min="0" step="0.01" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} /></label><label>Starting stock<input required type="number" min="0" step="1" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} /></label><label>Sizes, comma-separated<input value={form.sizes} onChange={e => setForm({ ...form, sizes: e.target.value })} placeholder="S, M, L" /></label><label>Colors, comma-separated<input value={form.colors} onChange={e => setForm({ ...form, colors: e.target.value })} placeholder="Olive, Cream" /></label><label className="wide">HTTPS image URL<input required type="url" value={form.imageUrl} onChange={e => setForm({ ...form, imageUrl: e.target.value })} /></label><label className="wide">Description<textarea maxLength={4000} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label><button className="sysadmin-button">Save product</button></form>}
+    <div className="table-scroll"><table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Update stock</th></tr></thead><tbody>{products.map(product => <tr key={product.id}><td><strong>{product.name}</strong><small>{product.id}</small></td><td>{product.category}</td><td>GH₵{product.price.toFixed(2)}</td><td><span className={product.stock < 5 ? 'stock-low' : ''}>{product.stock}</span></td><td><div className="stock-editor"><input type="number" min="0" step="1" value={stocks[product.id] ?? String(product.stock)} onChange={e => setStocks({ ...stocks, [product.id]: e.target.value })} aria-label={`New stock for ${product.name}`} /><button className="sysadmin-button secondary" onClick={() => saveStock(product)}>Save</button></div></td></tr>)}</tbody></table></div>
+  </div>;
+}
+
+function Orders({ orders, api, mutate }: { orders: Order[]; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const allowedNext = (order: Order) => order.channel === 'online' && order.status === 'pending' ? ['pending', 'cancelled'] : ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
+  return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>All orders</h3><p>Online and in-store orders from the shared order book.</p></div></div><div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Channel</th><th>Total</th><th>Status</th><th>Update</th></tr></thead><tbody>{orders.map(order => <tr key={order.id}><td><strong>{order.id}</strong><small>{new Date(order.createdAt).toLocaleString()}</small></td><td>{order.customerName}<small>{order.customerEmail}</small></td><td>{order.channel}</td><td>GH₵{order.total.toFixed(2)}</td><td><span className={`status status-${order.status}`}>{order.status}</span></td><td><select value={order.status} onChange={event => { const status = event.target.value; void mutate(() => api(`/api/store/orders/${encodeURIComponent(order.id)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }), `Order ${order.id} updated.`); }}>{allowedNext(order).map(status => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table></div>{!orders.length && <p className="sysadmin-muted">No orders to show.</p>}</div>;
+}
+
+function Approvals({ accounts, approve, reject, api, mutate }: { accounts: Account[]; approve: (account: Account, role: 'sales' | 'admin') => void; reject: (account: Account) => void; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const [invite, setInvite] = useState({ name: '', email: '', role: 'sales' as 'sales' | 'customer' });
+  const [showInvite, setShowInvite] = useState(false);
+  const sendInvite = (event: React.FormEvent) => {
+    event.preventDefault();
+    void mutate(() => api('/api/admin/create-account', { method: 'POST', body: JSON.stringify(invite) }), `Invite sent to ${invite.email}.`).then(() => { setInvite({ name: '', email: '', role: 'sales' }); setShowInvite(false); });
+  };
+  return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Staff access</h3><p>Review requests or send an invite. New users set their own password from the email link.</p></div><button className="sysadmin-button" onClick={() => setShowInvite(!showInvite)}>{showInvite ? 'Close invite' : 'Invite account'}</button></div>
+    {showInvite && <form className="product-form" onSubmit={sendInvite}><label>Full name<input required value={invite.name} onChange={event => setInvite({ ...invite, name: event.target.value })} /></label><label>Email<input required type="email" value={invite.email} onChange={event => setInvite({ ...invite, email: event.target.value })} /></label><label>Role<select value={invite.role} onChange={event => setInvite({ ...invite, role: event.target.value as 'sales' | 'customer' })}><option value="sales">Sales staff</option><option value="customer">Customer</option></select></label><button className="sysadmin-button">Send invite</button></form>}
+    <h4 className="subsection-title">Pending staff requests</h4>{accounts.map(account => <div className="data-row" key={account.id}><div><strong>{account.name}</strong><small>{account.email} · Requested {new Date(account.createdAt).toLocaleDateString()}</small></div><div className="row-actions"><button className="sysadmin-button" onClick={() => approve(account, 'sales')}>Approve sales</button><button className="sysadmin-button secondary" onClick={() => approve(account, 'admin')}>Approve admin</button><button className="sysadmin-button danger" onClick={() => reject(account)}>Reject</button></div></div>)}{!accounts.length && <p className="sysadmin-muted">No staff requests waiting for review.</p>}
+  </div>;
+}
+
+function ActivityLog({ items }: { items: Activity[] }) { return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Recent activity</h3><p>Latest 200 recorded actions.</p></div></div>{items.map(item => <div className="data-row" key={item.id}><div><strong>{item.user} <span className="role-chip">{item.role}</span></strong><small>{item.action}</small></div><small>{new Date(item.timestamp).toLocaleString()}</small></div>)}{!items.length && <p className="sysadmin-muted">No activity recorded.</p>}</div>; }

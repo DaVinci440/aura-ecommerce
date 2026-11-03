@@ -7,7 +7,8 @@
     "supabase",
     "Supabase",
     "totp",
-    "unenrollment"
+    "unenrollment",
+    "wishlisted"
   ],
   "python.terminal.useEnvFile": true
 }
