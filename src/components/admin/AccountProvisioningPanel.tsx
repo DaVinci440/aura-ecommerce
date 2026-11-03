@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { Send, UserPlus } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 
@@ -20,7 +20,7 @@ export const AccountProvisioningPanel: React.FC = () => {
       const response = await fetch('/api/admin/create-account', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        // No password sent â€” Supabase emails the new user an invite link so
+        // No password sent — Supabase emails the new user an invite link so
         // they set their own password. The admin never sees or touches it.
         body: JSON.stringify({ name, email, role })
       });
@@ -44,7 +44,7 @@ export const AccountProvisioningPanel: React.FC = () => {
         <div>
           <h2 className="font-serif font-bold text-lg text-indigo-950">Invite Staff Account</h2>
           <p className="text-xs text-indigo-800 mt-1">
-            Enter a name, email and role. Supabase emails the new user a secure link to set their own password â€” no temporary password needed.
+            Enter a name, email and role. Supabase emails the new user a secure link to set their own password — no temporary password needed.
           </p>
         </div>
       </div>
@@ -91,4 +91,5 @@ export const AccountProvisioningPanel: React.FC = () => {
     </section>
   );
 };
+
 

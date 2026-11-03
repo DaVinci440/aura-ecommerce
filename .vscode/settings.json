@@ -1,12 +1,13 @@
 {
   "cSpell.words": [
-    "Supabase",
-    "supabase",
-    "Paystack",
-    "Ohemaaba",
     "mfa",
+    "Ohemaaba",
+    "Paystack",
     "rbac",
-    "totp"
+    "supabase",
+    "Supabase",
+    "totp",
+    "unenrollment"
   ],
   "python.terminal.useEnvFile": true
 }

@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { 
   Terminal, 
   Database, 
@@ -105,7 +105,7 @@ export const SpecsHub: React.FC = () => {
 
 ## Store Brand & Identity
 - **Store Name**: Modest and Stylish by Ohemaaba
-- **Currency**: Ghana Cedis (GHâ‚µ / GHS)
+- **Currency**: Ghana Cedis (GH₵ / GHS)
 - **Architecture**: Decoupled React Frontend + Node.js REST API + Supabase Postgres
 
 ---
@@ -201,7 +201,7 @@ ${API_ROUTES_SPECS.map(r => `
         <div className="relative z-10">
           <div className="flex items-center space-x-2 text-indigo-400 text-xs font-bold uppercase tracking-wider mb-2">
             <BrandEmblem className="w-4 h-4 text-indigo-400" color="#818CF8" />
-            <span>Modest &amp; Stylish by Ohemaaba â€¢ Engineering Specifications</span>
+            <span>Modest &amp; Stylish by Ohemaaba — Engineering Specifications</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-white tracking-tight">
             System Specifications, Wireframes &amp; API Hub
@@ -338,7 +338,7 @@ ${API_ROUTES_SPECS.map(r => `
                 </div>
                 <div className="flex items-center space-x-2">
                   <span className="text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-md font-mono">
-                    Currency: GHâ‚µ (Ghana Cedis)
+                    Currency: GH₵ (Ghana Cedis)
                   </span>
                   <span className="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-md font-mono">
                     Role: Admin / Owner
@@ -382,7 +382,7 @@ ${API_ROUTES_SPECS.map(r => `
                         [ Cat: tops ]
                       </div>
                       <div className="p-2 bg-slate-950 rounded border border-slate-800 text-slate-400">
-                        [ Price: GHâ‚µ75 ]
+                        [ Price: GH₵75 ]
                       </div>
                       <div className="p-2 bg-slate-950 rounded border border-slate-800 text-slate-400">
                         [ Stock: 30 ]
@@ -417,9 +417,9 @@ ${API_ROUTES_SPECS.map(r => `
 
                     <div className="space-y-2 text-xs">
                       {[
-                        { name: 'Casual Blouse (Blue, Size L)', price: 'GHâ‚µ 75.00', stock: 30, tag: 'In Stock' },
-                        { name: 'Satin Slip Gown (Champagne)', price: 'GHâ‚µ 245.00', stock: 14, tag: 'In Stock' },
-                        { name: 'Cashmere Cocoon Trench', price: 'GHâ‚µ 420.00', stock: 9, tag: 'Low Stock' },
+                        { name: 'Casual Blouse (Blue, Size L)', price: 'GH₵ 75.00', stock: 30, tag: 'In Stock' },
+                        { name: 'Satin Slip Gown (Champagne)', price: 'GH₵ 245.00', stock: 14, tag: 'In Stock' },
+                        { name: 'Cashmere Cocoon Trench', price: 'GH₵ 420.00', stock: 9, tag: 'Low Stock' },
                       ].map((item, idx) => (
                         <div key={idx} className="p-3 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-between gap-2">
                           <div>
@@ -462,7 +462,7 @@ ${API_ROUTES_SPECS.map(r => `
                     <div className="grid grid-cols-3 gap-3 text-center">
                       <div className="p-3 bg-slate-950 rounded-lg border border-slate-800">
                         <span className="text-[10px] text-slate-400 block">Gross Sales</span>
-                        <span className="text-sm font-bold font-mono text-emerald-400">GHâ‚µ 148,455</span>
+                        <span className="text-sm font-bold font-mono text-emerald-400">GH₵ 148,455</span>
                       </div>
                       <div className="p-3 bg-slate-950 rounded-lg border border-slate-800">
                         <span className="text-[10px] text-slate-400 block">Total Orders</span>
@@ -470,7 +470,7 @@ ${API_ROUTES_SPECS.map(r => `
                       </div>
                       <div className="p-3 bg-slate-950 rounded-lg border border-slate-800">
                         <span className="text-[10px] text-slate-400 block">Avg Basket</span>
-                        <span className="text-sm font-bold font-mono text-indigo-300">GHâ‚µ 386</span>
+                        <span className="text-sm font-bold font-mono text-indigo-300">GH₵ 386</span>
                       </div>
                     </div>
                   </div>
@@ -766,7 +766,7 @@ ${API_ROUTES_SPECS.map(r => `
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-mono space-y-1 text-slate-700">
                   <p>Content-Type: application/json</p>
                   <p>
-                    Authorization: {selectedApiRoute.authRequired ? (token ? `Bearer ${token.substring(0, 24)}...` : 'Bearer <not signed in>') : 'None (Public)'}
+                    Authorization: {selectedApiRoute.authRequired ? (token ? 'Bearer ' + token.slice(0, 18) + '...' : 'Not signed in') : 'None (Public)'}
                   </p>
                   {selectedApiRoute.roleRequired && (
                     <p className="text-indigo-600 font-semibold">
@@ -867,4 +867,10 @@ ${API_ROUTES_SPECS.map(r => `
     </div>
   );
 };
+
+
+
+
+
+
 

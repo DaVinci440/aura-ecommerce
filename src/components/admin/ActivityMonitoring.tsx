@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, ShieldAlert } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 
@@ -75,7 +75,7 @@ export const ActivityMonitoring: React.FC = () => {
           <p className="text-xs text-slate-500 mt-1">Visible activity: {visibleRoles}.</p>
         </div>
         <div className="flex items-center gap-2">
-          {/* Role filter â€” admin only since owner always sees sales-only */}
+          {/* Role filter — admin only since owner always sees sales-only */}
           {isAdmin && (
             <select
               value={filter}
@@ -89,7 +89,7 @@ export const ActivityMonitoring: React.FC = () => {
               <option value="customer">Customer</option>
             </select>
           )}
-          {/* CSV export â€” Frank (admin) only */}
+          {/* CSV export — Frank (admin) only */}
           {isAdmin && visibleLogs.length > 0 && (
             <button
               onClick={() => exportToCSV(visibleLogs)}
@@ -141,4 +141,5 @@ export const ActivityMonitoring: React.FC = () => {
     </section>
   );
 };
+
 

@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Database, Gauge, HardDrive, RefreshCw, Server, Users } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 
@@ -81,7 +81,7 @@ export const SystemMonitoringPanel: React.FC = () => {
       {health?.lastActivity && (
         <div className="mx-5 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
           <p className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Latest audited activity</p>
-          <p className="text-xs font-semibold text-slate-900 mt-1">{health.lastActivity.user} Â· {health.lastActivity.role}</p>
+          <p className="text-xs font-semibold text-slate-900 mt-1">{health.lastActivity.user} — {health.lastActivity.role}</p>
           <p className="text-xs text-slate-600 mt-1">{health.lastActivity.action}</p>
           <p className="text-[10px] text-slate-400 mt-1">{new Date(health.lastActivity.timestamp).toLocaleString()}</p>
         </div>
@@ -103,4 +103,5 @@ function formatUptime(seconds: number) {
   const minutes = Math.floor((seconds % 3600) / 60);
   return `${days}d ${hours}h ${minutes}m`;
 }
+
 

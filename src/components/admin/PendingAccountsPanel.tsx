@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Trash2, UserCheck, UserX } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 
@@ -86,7 +86,7 @@ export const PendingAccountsPanel: React.FC = () => {
     showNotification('Account request rejected.', 'info');
   };
 
-  // Frank (admin) only â€” permanently deletes an active account.
+  // Frank (admin) only — permanently deletes an active account.
   const deleteAccount = async (id: string) => {
     const response = await fetch(`/api/auth/users/${id}`, {
       method: 'DELETE',
@@ -104,7 +104,7 @@ export const PendingAccountsPanel: React.FC = () => {
 
   return (
     <>
-      {/* Pending approvals â€” visible to both Frank (admin) and Esther (owner) */}
+      {/* Pending approvals — visible to both Frank (admin) and Esther (owner) */}
       <section className="mb-8 bg-white border border-amber-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="p-5 border-b border-amber-100 bg-amber-50 flex items-center justify-between">
           <div>
@@ -170,7 +170,7 @@ export const PendingAccountsPanel: React.FC = () => {
         )}
       </section>
 
-      {/* Active account management â€” Frank (admin) only */}
+      {/* Active account management — Frank (admin) only */}
       {canDeleteAccounts && activeUsers.length > 0 && (
         <section className="mb-8 bg-white border border-rose-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="p-5 border-b border-rose-100 bg-rose-50 flex items-center justify-between">
@@ -227,6 +227,7 @@ export const PendingAccountsPanel: React.FC = () => {
     </>
   );
 };
+
 
 
 
