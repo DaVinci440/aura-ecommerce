@@ -99,7 +99,10 @@ export function sameOriginForWrites(req: Request, res: Response, next: NextFunct
     allowed.add('http://127.0.0.1:5173');
     allowed.add('http://127.0.0.1:5174');
   }
-  if (!allowed.has(originUrl.origin)) return res.status(403).json({ error: 'Request origin is not allowed' });
+  const localDevelopmentOrigin = process.env.NODE_ENV !== 'production'
+    && originUrl.protocol === 'http:'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname);
+  if (!allowed.has(originUrl.origin) && !localDevelopmentOrigin) return res.status(403).json({ error: 'Request origin is not allowed' });
   return next();
 }
 
