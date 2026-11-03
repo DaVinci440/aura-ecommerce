@@ -22,6 +22,21 @@ npm run dev:website
 
 Both Vite servers proxy `/api` requests to the backend. In production, `npm run build` builds both frontends; the server hosts the customer site under `/shop/` and the staff app at `/`.
 
+## Desktop POS and offline sales
+
+The POS can also run as a Windows or macOS desktop app. Install Rust (stable) and the platform build tools first, then install the POS dependencies and launch it:
+
+```sh
+npm install --no-package-lock
+npm run dev:pos:desktop
+```
+
+For a local installer, run `npm run build:pos:desktop`. Set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` in the root `.env` before building. `VITE_API_BASE_URL` must point to the public HTTPS API origin; the publishable key is safe for the client, and the server secret must never be included. The packaged app connects to that shared API and Supabase project.
+
+When online, staff can save a six-digit offline PIN from the POS sidebar. The app caches the catalog and register state locally, accepts sales during an outage, then syncs them when connectivity returns. Offline sales are device-local until they sync; sales that no longer match shared stock are flagged for review. Management screens and sales history require a connection. Each workstation keeps its own SQLite cache and queue.
+
+The GitHub Actions workflow `.github/workflows/pos-desktop.yml` builds Windows MSI/NSIS installers and a macOS DMG. Set the repository variables `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` for the packaged app to connect to the production services. macOS distribution outside local testing also requires Apple code signing and notarization credentials.
+
 The staff frontend is a staff portal: unauthenticated visitors see staff sign-in, and customer accounts are sent to `/shop/`. Customer browsing, cart, and online checkout live in `website/` only.
 
 ## Supabase Auth setup

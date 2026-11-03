@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Aura POS",
+  "version": "1.0.0",
+  "identifier": "com.modestandstylish.aura.pos",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5181",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Aura POS",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost http://localhost:3000 http://127.0.0.1:3000 https:; img-src 'self' data: asset: https:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "shortDescription": "Point of sale for Modest & Stylish by Ohemaaba",
+    "category": "Business"
+  },
+  "plugins": {
+    "sql": {
+      "preload": ["sqlite:aura-pos.db"]
+    }
+  }
+}
+

@@ -1,0 +1,41 @@
+name: Build Aura POS desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'apps/pos/**'
+      - 'packages/contracts/**'
+      - '.github/workflows/pos-desktop.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: msi,nsis
+            name: windows
+          - os: macos-latest
+            bundle: dmg
+            name: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install --no-package-lock
+      - run: npm run tauri -- build --bundles ${{ matrix.bundle }}
+        working-directory: apps/pos
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-pos-${{ matrix.name }}
+          path: apps/pos/src-tauri/target/release/bundle/**
+          if-no-files-found: error

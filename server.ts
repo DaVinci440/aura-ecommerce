@@ -8,7 +8,7 @@ import { activityRouter } from "./backend/activity/activity";
 import { specsRouter } from "./backend/specs/specs";
 import { getSupabaseClient } from "./backend/supabase";
 import { storeRouter } from "./backend/store/store";
-import { accountCreationRateLimit, aiDailyBudgetLimit, aiRateLimit, apiRateLimit, sameOriginForWrites, secureResponseHeaders, validateRuntimeEnvironment } from "./backend/security";
+import { accountCreationRateLimit, aiDailyBudgetLimit, aiRateLimit, apiRateLimit, corsForTrustedOrigins, sameOriginForWrites, secureResponseHeaders, validateRuntimeEnvironment } from "./backend/security";
 
 dotenv.config();
 
@@ -72,7 +72,7 @@ async function startServer() {
     });
   }
 
-  app.use('/api', apiRateLimit, sameOriginForWrites);
+  app.use('/api', apiRateLimit, corsForTrustedOrigins, sameOriginForWrites);
   app.use(express.json({ limit: '4mb', verify: (req, _res, buffer) => { (req as any).rawBody = Buffer.from(buffer); } }));
 
   app.use("/api/auth", authRouter);

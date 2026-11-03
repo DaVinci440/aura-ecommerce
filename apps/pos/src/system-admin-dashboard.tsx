@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import './system-admin-dashboard.css';
+import { apiFetch } from './api';
 
 type Product = { id: string; name: string; category: string; price: number; stock: number; imageUrl: string; sizes: string[]; colors: string[] };
 type StoreCategory = { slug: string; name: string };
@@ -34,7 +35,7 @@ export function SystemAdminDashboard({ token, role = 'admin' }: { token: string;
   const [showProductForm, setShowProductForm] = useState(false);
 
   const api = useCallback(async (path: string, init: RequestInit = {}) => {
-    const response = await fetch(path, {
+    const response = await apiFetch(path, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     });

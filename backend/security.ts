@@ -82,6 +82,30 @@ export function secureResponseHeaders(production: boolean): RequestHandler {
   };
 }
 
+function trustedDesktopUrl(url: URL) {
+  return (url.protocol === 'tauri:' && url.hostname === 'localhost')
+    || (url.protocol === 'http:' && url.hostname === 'tauri.localhost' && !url.port);
+}
+
+export function corsForTrustedOrigins(req: Request, res: Response, next: NextFunction) {
+  const origin = req.get('origin');
+  if (!origin) return next();
+  let parsed: URL;
+  try { parsed = new URL(origin); } catch { return res.status(403).json({ error: 'Request origin is not allowed' }); }
+  const allowed = new Set<string>(['tauri://localhost', 'http://tauri.localhost']);
+  try { if (process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) allowed.add(new URL(process.env.APP_URL).origin); } catch { /* checked at production startup */ }
+  if (process.env.NODE_ENV !== 'production') {
+    for (const port of [3000, 3001, 5173, 5174, 5181]) { allowed.add(`http://localhost:${port}`); allowed.add(`http://127.0.0.1:${port}`); }
+  }
+  if (!allowed.has(parsed.origin) && !trustedDesktopUrl(parsed)) return res.status(403).json({ error: 'Request origin is not allowed' });
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Requested-With');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  return next();
+}
+
 export function sameOriginForWrites(req: Request, res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.get('origin');
@@ -89,6 +113,8 @@ export function sameOriginForWrites(req: Request, res: Response, next: NextFunct
   let originUrl: URL;
   try { originUrl = new URL(origin); } catch { return res.status(403).json({ error: 'Request origin is not allowed' }); }
   const allowed = new Set<string>();
+  allowed.add('tauri://localhost');
+  allowed.add('http://tauri.localhost');
   try { if (process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) allowed.add(new URL(process.env.APP_URL).origin); } catch { /* checked at production startup */ }
   if (process.env.NODE_ENV !== 'production') {
     allowed.add('http://localhost:3000');
@@ -102,7 +128,7 @@ export function sameOriginForWrites(req: Request, res: Response, next: NextFunct
   const localDevelopmentOrigin = process.env.NODE_ENV !== 'production'
     && originUrl.protocol === 'http:'
     && ['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname);
-  if (!allowed.has(originUrl.origin) && !localDevelopmentOrigin) return res.status(403).json({ error: 'Request origin is not allowed' });
+  if (!allowed.has(originUrl.origin) && !trustedDesktopUrl(originUrl) && !localDevelopmentOrigin) return res.status(403).json({ error: 'Request origin is not allowed' });
   return next();
 }
 
