@@ -7,5 +7,6 @@
     "mfa",
     "rbac",
     "totp"
-  ]
+  ],
+  "python.terminal.useEnvFile": true
 }
