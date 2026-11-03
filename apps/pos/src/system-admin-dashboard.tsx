@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import './system-admin-dashboard.css';
 
 type Product = { id: string; name: string; category: string; price: number; stock: number; imageUrl: string; sizes: string[]; colors: string[] };
+type StoreCategory = { slug: string; name: string };
 type Order = { id: string; customerName: string; customerEmail: string; channel: 'online' | 'pos'; total: number; status: string; createdAt: string; items: { productName: string; quantity: number }[] };
 type Account = { id: string; name: string; email: string; role: string; createdAt: string };
 type Activity = { id: string; user: string; role: string; action: string; timestamp: string };
@@ -22,6 +23,7 @@ export function SystemAdminDashboard({ token, role = 'admin' }: { token: string;
   const visibleSections = isOwner ? sections.map(item => item.id === 'activity' ? { ...item, label: 'Sales activity' } : item) : sections;
   const [section, setSection] = useState<Section>('overview');
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -54,7 +56,8 @@ export function SystemAdminDashboard({ token, role = 'admin' }: { token: string;
           setHealth(await api('/api/admin/system/health'));
         }
       } else if (section === 'inventory') {
-        const data = await api('/api/store/products'); setProducts(data.products || []);
+        const [productData, categoryData] = await Promise.all([api('/api/store/products'), api('/api/store/categories')]);
+        setProducts(productData.products || []); setCategories(categoryData.categories || []);
       } else if (section === 'orders') {
         const data = await api('/api/store/orders'); setOrders(data.orders || []);
       } else if (section === 'approvals') {
@@ -85,7 +88,7 @@ export function SystemAdminDashboard({ token, role = 'admin' }: { token: string;
     {notice && <div className="sysadmin-alert success" role="status">{notice}</div>}
     {loading && <p className="sysadmin-muted">Loading {sections.find(item => item.id === section)?.label.toLowerCase()}…</p>}
     {!loading && section === 'overview' && <Overview role={role} health={health} products={products} orders={orders} accounts={accounts} activities={activities} />}
-    {!loading && section === 'inventory' && <Inventory products={products} api={api} mutate={mutate} showForm={showProductForm} setShowForm={setShowProductForm} />}
+    {!loading && section === 'inventory' && <Inventory products={products} categories={categories} api={api} mutate={mutate} showForm={showProductForm} setShowForm={setShowProductForm} />}
     {!loading && section === 'orders' && <Orders orders={orders} api={api} mutate={mutate} />}
     {!loading && section === 'approvals' && <Approvals role={role} accounts={accounts} approve={approve} reject={reject} api={api} mutate={mutate} />}
     {!loading && section === 'activity' && <ActivityLog role={role} items={activities} />}
@@ -120,12 +123,20 @@ function Overview({ role, health, products, orders, accounts, activities }: { ro
 function Metric({ label, value, detail }: { label: string; value: number | string; detail: string }) { return <article className="sysadmin-metric"><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>; }
 function HealthLine({ label, value }: { label: string; value: string }) { return <div className="health-line"><span>{label}</span><strong>{value}</strong></div>; }
 
-function Inventory({ products, api, mutate, showForm, setShowForm }: { products: Product[]; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void>; showForm: boolean; setShowForm: (show: boolean) => void }) {
+function Inventory({ products, categories, api, mutate, showForm, setShowForm }: { products: Product[]; categories: StoreCategory[]; api: (path: string, init?: RequestInit) => Promise<any>; mutate: (operation: () => Promise<unknown>, success: string) => Promise<void>; showForm: boolean; setShowForm: (show: boolean) => void }) {
   const [stocks, setStocks] = useState<Record<string, string>>({});
-  const [form, setForm] = useState({ name: '', description: '', category: 'dresses', price: '', stock: '', sizes: '', colors: '' });
+  const [categoryUpdates, setCategoryUpdates] = useState<Record<string, string>>({});
+  const [form, setForm] = useState({ name: '', description: '', category: categories[0]?.slug || '', price: '', stock: '', sizes: '', colors: '' });
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageInputKey, setImageInputKey] = useState(0);
+  const [newCategory, setNewCategory] = useState('');
+  useEffect(() => {
+    if (categories.length && !categories.some(category => category.slug === form.category)) {
+      setForm(current => ({ ...current, category: categories[0].slug }));
+    }
+  }, [categories, form.category]);
   const saveStock = (product: Product) => mutate(() => api(`/api/store/products/${encodeURIComponent(product.id)}`, { method: 'PUT', body: JSON.stringify({ stock: Number(stocks[product.id] ?? product.stock) }) }), `${product.name} stock updated.`);
+  const saveCategory = (product: Product) => mutate(() => api(`/api/store/products/${encodeURIComponent(product.id)}`, { method: 'PUT', body: JSON.stringify({ category: categoryUpdates[product.id] ?? product.category }) }), `${product.name} moved to its new category.`);
   const encodeImage = async (file: File) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = '';
@@ -142,9 +153,17 @@ function Inventory({ products, api, mutate, showForm, setShowForm }: { products:
       return api('/api/store/products', { method: 'POST', body: JSON.stringify({ ...form, price: Number(form.price), stock: Number(form.stock), imageUrl: image.url, sizes: form.sizes.split(',').map(v => v.trim()).filter(Boolean), colors: form.colors.split(',').map(v => v.trim()).filter(Boolean), tags: [] }) });
     }, `${form.name} added to the catalog.`).then(() => { setForm({ name: '', description: '', category: 'dresses', price: '', stock: '', sizes: '', colors: '' }); setImageFile(null); setImageInputKey(key => key + 1); setShowForm(false); });
   };
+  const addCategory = (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = newCategory.trim();
+    if (!name) return;
+    void mutate(() => api('/api/store/categories', { method: 'POST', body: JSON.stringify({ name }) }), `${name} category added.`).then(() => setNewCategory(''));
+  };
+  const deleteCategory = (category: StoreCategory) => mutate(() => api(`/api/store/categories/${encodeURIComponent(category.slug)}`, { method: 'DELETE' }), `${category.name} category deleted.`);
   return <div className="sysadmin-panel"><div className="panel-heading"><div><h3>Product inventory</h3><p>Stock changes are shared with the customer website.</p></div><button className="sysadmin-button" onClick={() => setShowForm(!showForm)}>{showForm ? 'Close form' : 'Add product'}</button></div>
-    {showForm && <form className="product-form" onSubmit={create}><label>Product name<input required maxLength={160} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><label>Category<select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}><option value="dresses">Dresses</option><option value="tops">Tops</option><option value="bottoms">Bottoms</option><option value="outerwear">Outerwear</option><option value="accessories">Accessories</option></select></label><label>Price (GH₵)<input required type="number" min="0" step="0.01" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} /></label><label>Starting stock<input required type="number" min="0" step="1" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} /></label><label>Sizes, comma-separated<input value={form.sizes} onChange={e => setForm({ ...form, sizes: e.target.value })} placeholder="S, M, L" /></label><label>Colors, comma-separated<input value={form.colors} onChange={e => setForm({ ...form, colors: e.target.value })} placeholder="Olive, Cream" /></label><label className="wide">Product image<input key={imageInputKey} required type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { const file = e.target.files?.[0] || null; setImageFile(file && file.size <= 2 * 1024 * 1024 ? file : null); if (file && file.size > 2 * 1024 * 1024) e.currentTarget.setCustomValidity('Choose an image no larger than 2 MB.'); else e.currentTarget.setCustomValidity(''); }} />{imageFile && <small>{imageFile.name} · {(imageFile.size / 1024).toFixed(0)} KB</small>}<small>PNG, JPG, or WebP; maximum 2 MB. The image uploads to the shared product image library.</small></label><label className="wide">Description<textarea maxLength={4000} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label><button className="sysadmin-button">Save product</button></form>}
-    <div className="table-scroll"><table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Update stock</th></tr></thead><tbody>{products.map(product => <tr key={product.id}><td><strong>{product.name}</strong><small>{product.id}</small></td><td>{product.category}</td><td>GH₵{product.price.toFixed(2)}</td><td><span className={product.stock < 5 ? 'stock-low' : ''}>{product.stock}</span></td><td><div className="stock-editor"><input type="number" min="0" step="1" value={stocks[product.id] ?? String(product.stock)} onChange={e => setStocks({ ...stocks, [product.id]: e.target.value })} aria-label={`New stock for ${product.name}`} /><button className="sysadmin-button secondary" onClick={() => saveStock(product)}>Save</button></div></td></tr>)}</tbody></table></div>
+    <div className="category-manager"><div><h4>Categories</h4><p>Add categories for new products. A category can be removed after its products are moved elsewhere.</p></div><form className="category-add" onSubmit={addCategory}><input required maxLength={80} value={newCategory} onChange={e => setNewCategory(e.target.value)} placeholder="New category name" aria-label="New category name" /><button className="sysadmin-button">Add category</button></form><div className="category-list">{categories.map(category => <div className="category-chip" key={category.slug}><span>{category.name}</span><button type="button" className="sysadmin-button danger" onClick={() => void deleteCategory(category)} aria-label={`Delete ${category.name} category`}>Delete</button></div>)}{!categories.length && <p className="sysadmin-muted">No categories yet. Add one to start creating products.</p>}</div></div>
+    {showForm && <form className="product-form" onSubmit={create}><label>Product name<input required maxLength={160} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><label>Category<select required value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}>{categories.map(category => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></label><label>Price (GH₵)<input required type="number" min="0" step="0.01" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} /></label><label>Starting stock<input required type="number" min="0" step="1" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} /></label><label>Sizes, comma-separated<input value={form.sizes} onChange={e => setForm({ ...form, sizes: e.target.value })} placeholder="S, M, L" /></label><label>Colors, comma-separated<input value={form.colors} onChange={e => setForm({ ...form, colors: e.target.value })} placeholder="Olive, Cream" /></label><label className="wide">Product image<input key={imageInputKey} required type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { const file = e.target.files?.[0] || null; setImageFile(file && file.size <= 2 * 1024 * 1024 ? file : null); if (file && file.size > 2 * 1024 * 1024) e.currentTarget.setCustomValidity('Choose an image no larger than 2 MB.'); else e.currentTarget.setCustomValidity(''); }} />{imageFile && <small>{imageFile.name} · {(imageFile.size / 1024).toFixed(0)} KB</small>}<small>PNG, JPG, or WebP; maximum 2 MB. The image uploads to the shared product image library.</small></label><label className="wide">Description<textarea maxLength={4000} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label><button className="sysadmin-button" disabled={!categories.length}>Save product</button></form>}
+    <div className="table-scroll"><table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Update stock</th><th>Move category</th></tr></thead><tbody>{products.map(product => <tr key={product.id}><td><strong>{product.name}</strong><small>{product.id}</small></td><td>{categories.find(category => category.slug === product.category)?.name || product.category}</td><td>GH₵{product.price.toFixed(2)}</td><td><span className={product.stock < 5 ? 'stock-low' : ''}>{product.stock}</span></td><td><div className="stock-editor"><input type="number" min="0" step="1" value={stocks[product.id] ?? String(product.stock)} onChange={e => setStocks({ ...stocks, [product.id]: e.target.value })} aria-label={`New stock for ${product.name}`} /><button className="sysadmin-button secondary" onClick={() => saveStock(product)}>Save</button></div></td><td><div className="stock-editor"><select value={categoryUpdates[product.id] ?? product.category} onChange={e => setCategoryUpdates({ ...categoryUpdates, [product.id]: e.target.value })} aria-label={`New category for ${product.name}`}>{categories.map(category => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select><button className="sysadmin-button secondary" disabled={!categories.length || (categoryUpdates[product.id] ?? product.category) === product.category} onClick={() => saveCategory(product)}>Save</button></div></td></tr>)}</tbody></table></div>
   </div>;
 }
 

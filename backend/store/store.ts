@@ -18,7 +18,14 @@ const requirePOSAccess: RequestHandler = (req, res, next) => {
   if (req.body?.channel !== 'pos') return next();
   return requireAuth(req, res, () => staffRoles(req, res, next));
 };
-const productCategories = new Set(['dresses', 'tops', 'bottoms', 'outerwear', 'accessories']);
+const categorySlug = (name: string) => name.trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const categoryName = (name: string) => name.trim().replace(/\s+/g, ' ');
+async function categoryExists(slug: unknown) {
+  if (typeof slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 60) return false;
+  const { data, error } = await getSupabaseClient().from('store_categories').select('slug').eq('slug', slug).maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
 const safeImageUrl = (value: unknown): value is string => {
   if (typeof value !== 'string' || value.length > 2048) return false;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
@@ -54,6 +61,58 @@ const imageTypes = new Map([
 const imageBucket = 'product-images';
 const maxProductImageBytes = 2 * 1024 * 1024;
 
+storeRouter.get('/categories', async (_req,res)=>{
+  try {
+    const {data,error}=await getSupabaseClient().from('store_categories').select('slug,name').order('name');
+    if(error) throw error;
+    return res.json({categories:data||[]});
+  } catch(error) {
+    console.error('Category list failed:',error);
+    return res.status(503).json({error:'Categories are unavailable'});
+  }
+});
+
+storeRouter.post('/categories', requireAuth, requireAnyRole('admin','owner'), async(req,res)=>{
+  const rawName=req.body?.name;
+  if(typeof rawName!=='string') return res.status(400).json({error:'A category name is required'});
+  const name=categoryName(rawName);
+  const slug=categorySlug(name);
+  if(!name||name.length>80||!slug||slug.length>60) return res.status(400).json({error:'Category names must be 1–80 characters and include letters or numbers'});
+  try {
+    const {data,error}=await getSupabaseClient().from('store_categories').insert({slug,name}).select('slug,name').single();
+    if(error) {
+      if(error.code==='23505') return res.status(409).json({error:'That category already exists'});
+      throw error;
+    }
+    return res.status(201).json({category:data});
+  } catch(error) {
+    console.error('Category creation failed:',error);
+    return res.status(503).json({error:'Could not create category'});
+  }
+});
+
+storeRouter.delete('/categories/:slug', requireAuth, requireAnyRole('admin','owner'), async(req,res)=>{
+  const slug=String(req.params.slug);
+  if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)||slug.length>60) return res.status(400).json({error:'Invalid category'});
+  try {
+    const sb=getSupabaseClient();
+    const [{data:category,error:categoryError},{count,error:productsError}]=await Promise.all([
+      sb.from('store_categories').select('slug').eq('slug',slug).maybeSingle(),
+      sb.from('products').select('id',{count:'exact',head:true}).eq('category',slug),
+    ]);
+    if(categoryError) throw categoryError;
+    if(productsError) throw productsError;
+    if(!category) return res.status(404).json({error:'Category not found'});
+    if((count||0)>0) return res.status(409).json({error:`Move the ${(count||0)} product(s) in this category before deleting it`});
+    const {error}=await sb.from('store_categories').delete().eq('slug',slug);
+    if(error) throw error;
+    return res.status(204).send();
+  } catch(error) {
+    console.error('Category deletion failed:',error);
+    return res.status(503).json({error:'Could not delete category'});
+  }
+});
+
 storeRouter.post('/uploads/product-image',imageUploadRateLimit,requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{
   try {
     const contentType=req.body?.contentType;
@@ -84,7 +143,8 @@ storeRouter.post('/uploads/product-image',imageUploadRateLimit,requireAuth,requi
 });
 
 storeRouter.post('/products', requireAuth, requireAnyRole('admin','owner'), async (req,res)=>{
-  try { const p=req.body||{}; if(typeof p.name!=='string'||!p.name.trim()||p.name.trim().length>160||typeof p.description!=='string'||p.description.length>4000||!productCategories.has(p.category)||!Number.isFinite(Number(p.price))||Number(p.price)<0||!Number.isInteger(Number(p.stock))||Number(p.stock)<0||!safeImageUrl(p.imageUrl)||!safeStringArray(p.sizes??[])||!safeStringArray(p.colors??[])||!safeStringArray(p.tags??[])||!safeUrlArray(p.secondaryImages??[])||(p.id!==undefined&&!validId(p.id))||(p.originalPrice!=null&&(!Number.isFinite(Number(p.originalPrice))||Number(p.originalPrice)<0))||(p.rating!==undefined&&(!Number.isFinite(Number(p.rating))||Number(p.rating)<0||Number(p.rating)>5))||(p.reviewsCount!==undefined&&(!Number.isInteger(Number(p.reviewsCount))||Number(p.reviewsCount)<0))||(p.isFeatured!==undefined&&typeof p.isFeatured!=='boolean')||(p.isNewArrival!==undefined&&typeof p.isNewArrival!=='boolean')) return res.status(400).json({error:'Valid product details, HTTPS image URL, price, stock, sizes, colors and tags are required'});
+  try { const p=req.body||{}; if(typeof p.name!=='string'||!p.name.trim()||p.name.trim().length>160||typeof p.description!=='string'||p.description.length>4000||!Number.isFinite(Number(p.price))||Number(p.price)<0||!Number.isInteger(Number(p.stock))||Number(p.stock)<0||!safeImageUrl(p.imageUrl)||!safeStringArray(p.sizes??[])||!safeStringArray(p.colors??[])||!safeStringArray(p.tags??[])||!safeUrlArray(p.secondaryImages??[])||(p.id!==undefined&&!validId(p.id))||(p.originalPrice!=null&&(!Number.isFinite(Number(p.originalPrice))||Number(p.originalPrice)<0))||(p.rating!==undefined&&(!Number.isFinite(Number(p.rating))||Number(p.rating)<0||Number(p.rating)>5))||(p.reviewsCount!==undefined&&(!Number.isInteger(Number(p.reviewsCount))||Number(p.reviewsCount)<0))||(p.isFeatured!==undefined&&typeof p.isFeatured!=='boolean')||(p.isNewArrival!==undefined&&typeof p.isNewArrival!=='boolean')) return res.status(400).json({error:'Valid product details, image, price, stock, sizes, colors and tags are required'});
+    if(!await categoryExists(p.category)) return res.status(400).json({error:'Choose an available category'});
     const {data,error}=await getSupabaseClient().from('products').insert({id:p.id||`prod_${Date.now()}_${Math.random().toString(36).slice(2,7)}`,name:p.name.trim(),description:p.description||'',category:p.category,sizes:p.sizes||[],colors:p.colors||[],price:Number(p.price),original_price:p.originalPrice??null,stock:Number(p.stock),image_url:p.imageUrl||'',secondary_images:p.secondaryImages||[],rating:Number(p.rating||0),reviews_count:Number(p.reviewsCount||0),is_featured:Boolean(p.isFeatured),is_new_arrival:Boolean(p.isNewArrival),tags:p.tags||[]}).select('*').single();
     if(error) throw error; res.status(201).json({product:productFromRow(data)});
   } catch(e:any){ console.error('Product creation failed:',e); res.status(503).json({error:'Could not create product'}); }
@@ -96,7 +156,7 @@ storeRouter.put('/products/:id', requireAuth, requireAnyRole('admin','owner'), a
     if(Object.keys(p).some(key=>!allowed.has(key))) return res.status(400).json({error:'Unsupported product field'});
     if(p.name!==undefined&&(typeof p.name!=='string'||!p.name.trim()||p.name.trim().length>160)) return res.status(400).json({error:'Invalid product name'});
     if(p.description!==undefined&&(typeof p.description!=='string'||p.description.length>4000)) return res.status(400).json({error:'Invalid product description'});
-    if(p.category!==undefined&&!productCategories.has(p.category)) return res.status(400).json({error:'Invalid product category'});
+    if(p.category!==undefined&&!await categoryExists(p.category)) return res.status(400).json({error:'Invalid product category'});
     if(p.imageUrl!==undefined&&!safeImageUrl(p.imageUrl)) return res.status(400).json({error:'Image URL must use HTTPS'});
     for(const key of ['sizes','colors','tags']) if(p[key]!==undefined&&!safeStringArray(p[key])) return res.status(400).json({error:`Invalid ${key}`});
     if(p.secondaryImages!==undefined&&!safeUrlArray(p.secondaryImages)) return res.status(400).json({error:'Invalid secondary image URLs'});

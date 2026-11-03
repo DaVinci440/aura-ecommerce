@@ -7,14 +7,14 @@ type Product = {
   isFeatured?: boolean; isNewArrival?: boolean;
 };
 type CartItem = { product: Product; size: string; color: string; quantity: number };
-const categories = ['All pieces', 'Dresses', 'Tops', 'Bottoms', 'Outerwear', 'Accessories'];
-const categoryValue: Record<string, string> = { Dresses: 'dresses', Tops: 'tops', Bottoms: 'bottoms', Outerwear: 'outerwear', Accessories: 'accessories' };
+type StoreCategory = { slug: string; name: string };
 const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function Storefront() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [loading, setLoading] = useState(true);
-  const [category, setCategory] = useState('All pieces');
+  const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
@@ -42,6 +42,11 @@ export function Storefront() {
 
   useEffect(() => {
     void loadProducts();
+    fetch('/api/store/categories').then(async response => {
+      if (!response.ok) throw new Error('Categories are unavailable');
+      const data = await response.json();
+      setCategories(Array.isArray(data.categories) ? data.categories : []);
+    }).catch(() => setCategories([]));
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment') === 'success') setNotice(`Payment confirmed. Order ${params.get('order') || ''} is being prepared.`);
     if (params.get('payment') === 'failed') setNotice('Payment was not completed. If you were charged, please contact the store.');
@@ -49,11 +54,12 @@ export function Storefront() {
   }, []);
 
   const filtered = useMemo(() => products.filter(product => {
-    const inCategory = category === 'All pieces' || product.category === categoryValue[category];
+    const inCategory = category === 'all' || product.category === category;
     const term = search.trim().toLowerCase();
     const inSearch = !term || [product.name, product.description, ...(product.tags || [])].join(' ').toLowerCase().includes(term);
     return inCategory && inSearch;
   }), [products, category, search]);
+  const categoryOptions = [{ slug: 'all', name: 'All pieces' }, ...categories];
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const shipping = subtotal >= 150 ? 0 : cart.length ? 15 : 0;
@@ -105,7 +111,7 @@ export function Storefront() {
         <nav className="hidden items-center gap-8 text-[12px] tracking-[.08em] md:flex">{['New arrivals', 'Dresses', 'Our story'].map(label => <button key={label} onClick={() => label === 'Dresses' ? (setCategory('Dresses'), document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })) : document.getElementById(label === 'New arrivals' ? 'collection' : 'story')?.scrollIntoView({ behavior: 'smooth' })} className="transition hover:text-[#8d674d]">{label.toUpperCase()}</button>)}</nav>
         <div className="flex items-center gap-4"><label className="hidden items-center gap-2 border-b border-[#d8d2c8] pb-1 md:flex"><Search className="h-4 w-4 text-[#7d776d]" /><input value={search} onChange={event => { setSearch(event.target.value); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }} placeholder="Search pieces" className="w-24 bg-transparent text-xs outline-none placeholder:text-[#999188]" /></label><button onClick={() => setCartOpen(true)} className="relative p-2" aria-label={`Shopping bag, ${count} items`}><ShoppingBag className="h-5 w-5" />{count > 0 && <span className="absolute -right-1 -top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#28352d] px-1 text-[9px] text-white">{count}</span>}</button></div>
       </div>
-      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categories.map(item => <button key={item} className="block py-2 text-sm" onClick={() => { setCategory(item); setMobileMenu(false); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>{item}</button>)}</div>}
+      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categoryOptions.map(item => <button key={item.slug} className="block py-2 text-sm" onClick={() => { setCategory(item.slug); setMobileMenu(false); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>{item.name}</button>)}</div>}
     </header>
 
     {notice && <div className="fixed right-4 top-24 z-50 max-w-sm rounded-xl bg-[#28352d] px-5 py-3 text-sm text-white shadow-xl" role="status">{notice}<button onClick={() => setNotice('')} className="ml-4 text-white/70" aria-label="Dismiss"><X className="inline h-4 w-4" /></button></div>}
@@ -125,7 +131,7 @@ export function Storefront() {
       </section>
 
       <section id="collection" className="mx-auto max-w-[1400px] scroll-mt-24 px-5 py-16 md:px-10 md:py-24">
-        <div className="mb-10 flex flex-col justify-between gap-6 md:flex-row md:items-end"><div><span className="text-[10px] tracking-[.3em] text-[#8d674d]">THE OHEMAABA EDIT</span><h2 className="mt-3 font-serif text-4xl md:text-[48px]">Pieces to live in.</h2><p className="mt-3 text-sm text-[#777168]">A thoughtful wardrobe, one favourite at a time.</p></div><div className="flex gap-2 overflow-x-auto pb-1">{categories.map(item => <button key={item} onClick={() => setCategory(item)} className={`shrink-0 border px-4 py-2.5 text-[10px] tracking-[.12em] transition ${category === item ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#dfd9cf] text-[#615d55] hover:border-[#28352d]'}`}>{item.toUpperCase()}</button>)}</div></div>
+        <div className="mb-10 flex flex-col justify-between gap-6 md:flex-row md:items-end"><div><span className="text-[10px] tracking-[.3em] text-[#8d674d]">THE OHEMAABA EDIT</span><h2 className="mt-3 font-serif text-4xl md:text-[48px]">Pieces to live in.</h2><p className="mt-3 text-sm text-[#777168]">A thoughtful wardrobe, one favourite at a time.</p></div><div className="flex gap-2 overflow-x-auto pb-1">{categoryOptions.map(item => <button key={item.slug} onClick={() => setCategory(item.slug)} className={`shrink-0 border px-4 py-2.5 text-[10px] tracking-[.12em] transition ${category === item.slug ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#dfd9cf] text-[#615d55] hover:border-[#28352d]'}`}>{item.name.toUpperCase()}</button>)}</div></div>
         {loading ? <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <div key={i} className="aspect-[3/4] animate-pulse bg-[#eae6de]" />)}</div> : filtered.length === 0 ? <div className="py-24 text-center"><p className="font-serif text-2xl">No pieces found</p><p className="mt-2 text-sm text-[#777168]">Try another category or search.</p></div> : <div className="grid grid-cols-2 gap-x-4 gap-y-9 md:grid-cols-3 md:gap-x-6 md:gap-y-12 lg:grid-cols-4">{filtered.map(product => <article key={product.id} className="group cursor-pointer" onClick={() => { setSelected(product); setSize(product.sizes[0] || 'One size'); setColor(product.colors[0] || 'Default'); }}>
           <div className="relative aspect-[3/4] overflow-hidden bg-[#ebe7df]"><img src={product.imageUrl || 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=900&q=80'} alt={product.name} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.04]" />{(product.isNewArrival || product.isFeatured) && <span className="absolute left-3 top-3 bg-[#f8f7f4] px-2.5 py-1.5 text-[8px] tracking-[.17em]">{product.isNewArrival ? 'NEW ARRIVAL' : 'OHEMAABA EDIT'}</span>}<button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#f8f7f4]/90 transition hover:bg-white" aria-label="Add to favourites" onClick={e => { e.stopPropagation(); setNotice('Sign in to save your favourites.'); }}><Heart className="h-4 w-4" /></button>{product.stock < 1 && <span className="absolute inset-x-0 bottom-0 bg-[#28241f]/75 py-2 text-center text-[10px] tracking-[.14em] text-white">SOLD OUT</span>}</div>
           <div className="flex items-start justify-between gap-2 pt-3"><div><h3 className="font-serif text-[15px] sm:text-base">{product.name}</h3><p className="mt-1 text-[10px] capitalize tracking-[.1em] text-[#898277]">{product.category}</p></div><span className="shrink-0 pt-0.5 text-xs">{money(product.price)}</span></div>
