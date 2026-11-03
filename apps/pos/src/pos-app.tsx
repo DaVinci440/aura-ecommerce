@@ -1,4 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import { LayoutDashboard, LogOut, ReceiptText, ShieldCheck, Store } from 'lucide-react';
 import type { CatalogProduct, SessionProfile } from '../../../packages/contracts/src/index';
 
 const SystemAdminDashboard = React.lazy(() => import('./system-admin-dashboard').then(module => ({ default: module.SystemAdminDashboard })));
@@ -27,6 +28,8 @@ export function PosApp() {
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [cart, setCart] = useState<SaleLine[]>([]);
   const [variants, setVariants] = useState<Record<string, { size: string; color: string }>>({});
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [checkoutStep, setCheckoutStep] = useState<'sale' | 'payment'>('sale');
   const [message, setMessage] = useState('');
   const [receipt, setReceipt] = useState<SaleReceipt | null>(null);
   const [customerName, setCustomerName] = useState('Walk-in customer');
@@ -88,7 +91,8 @@ export function PosApp() {
       .finally(() => setHistoryLoading(false));
   }, [historyVersion, profile, posView]);
 
-  const filtered = useMemo(() => products.filter(product => `${product.id} ${product.name} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query]);
+  const productCategories = useMemo(() => [...new Set(products.map(product => product.category))].sort(), [products]);
+  const filtered = useMemo(() => products.filter(product => (selectedCategory === 'all' || product.category === selectedCategory) && `${product.id} ${product.name} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query, selectedCategory]);
   const subtotal = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const discount = Number((subtotal * discountRate / 100).toFixed(2));
   const taxableSubtotal = Math.max(0, subtotal - discount);
@@ -103,6 +107,7 @@ export function PosApp() {
     const key = saleLineKey(line);
     setReceipt(null);
     setMessage('');
+    setCheckoutStep('sale');
     setCart(current => {
       const existing = current.find(item => saleLineKey(item) === key);
       if (!existing) return [...current, { ...line, quantity: 1 }];
@@ -124,10 +129,11 @@ export function PosApp() {
     const held: HeldSale = { id: `HOLD-${Date.now()}`, createdAt: new Date().toISOString(), items: cart, customerName, customerEmail, paymentMethod, discountRate };
     setHeldSales(current => [held, ...current]);
     setCart([]); setCustomerName('Walk-in customer'); setCustomerEmail(''); setDiscountRate(0); setAmountReceived(''); setMessage('Sale held. You can resume it from Held sales.');
+    setCheckoutStep('sale');
   };
 
   const resumeHeldSale = (held: HeldSale) => {
-    setCart(held.items); setCustomerName(held.customerName); setCustomerEmail(held.customerEmail); setPaymentMethod(held.paymentMethod); setDiscountRate(held.discountRate); setHeldSales(current => current.filter(item => item.id !== held.id)); setMessage('Held sale resumed.'); setPosView('sale');
+    setCart(held.items); setCustomerName(held.customerName); setCustomerEmail(held.customerEmail); setPaymentMethod(held.paymentMethod); setDiscountRate(held.discountRate); setHeldSales(current => current.filter(item => item.id !== held.id)); setMessage('Held sale resumed.'); setPosView('sale'); setCheckoutStep('sale');
   };
 
   const completeSale = async (event: React.FormEvent) => {
@@ -158,6 +164,7 @@ export function PosApp() {
       setCustomerEmail('');
       setDiscountRate(0);
       setAmountReceived('');
+      setCheckoutStep('sale');
       void fetch('/api/store/products').then(res => res.ok ? res.json() : null).then(refreshed => {
         if (refreshed) setProducts(refreshed.products || []);
       }).catch(() => undefined);
@@ -166,6 +173,13 @@ export function PosApp() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const signOut = async () => {
+    const supabase = await getSupabaseClient();
+    await supabase?.auth.signOut();
+    sessionStorage.removeItem('aura_staff_token');
+    setProfile(null);
   };
 
   if (!profile) return <main className="signin"><form onSubmit={async event => {
@@ -190,11 +204,12 @@ export function PosApp() {
   const ownerWorkspace = workspace === 'owner' && profile.role === 'owner';
   const currentWorkspace = adminWorkspace ? 'System Admin' : ownerWorkspace ? 'Owner Operations' : 'Store POS';
   return <main className="pos">
-    <header><div><p>AURA · STAFF OPERATIONS</p><h1>{currentWorkspace}</h1><span>Signed in as {profile.name}</span></div><div className="pos-header-actions">{['admin', 'owner'].includes(profile.role) && <button className="workspace-switch" onClick={() => setWorkspace(adminWorkspace || ownerWorkspace ? 'pos' : profile.role === 'admin' ? 'admin' : 'owner')}>{adminWorkspace || ownerWorkspace ? 'Open POS' : profile.role === 'admin' ? 'System Admin' : 'Owner Operations'}</button>}<button onClick={async () => { const supabase = await getSupabaseClient(); await supabase?.auth.signOut(); sessionStorage.removeItem('aura_staff_token'); setProfile(null); }}>Sign out</button></div></header>
-    {(adminWorkspace || ownerWorkspace) ? <Suspense fallback={<p className="sysadmin-muted">Loading operations…</p>}><SystemAdminDashboard token={sessionStorage.getItem('aura_staff_token') || ''} role={adminWorkspace ? 'admin' : 'owner'} /></Suspense> : <div className="pos-register">
-      <nav className="pos-tabs" aria-label="Point of sale"><button className={posView === 'sale' ? 'active' : ''} onClick={() => { setPosView('sale'); setMessage(''); }}>New sale</button><button className={posView === 'history' ? 'active' : ''} onClick={() => { setPosView('history'); setMessage(''); }}>Sales history</button>{heldSales.length > 0 && <span>{heldSales.length} held</span>}</nav>
+    <header className="pos-topbar"><div className="pos-brand"><span className="pos-brand-mark">A</span><div><p>MODEST &amp; STYLISH BY OHEMAABA</p><h1>{currentWorkspace}</h1></div></div><div className="pos-header-actions"><span className="register-label"><Store size={15} /> Main register</span>{['admin', 'owner'].includes(profile.role) && <button className="workspace-switch" onClick={() => setWorkspace(adminWorkspace || ownerWorkspace ? 'pos' : profile.role === 'admin' ? 'admin' : 'owner')}>{adminWorkspace || ownerWorkspace ? 'Back to POS' : profile.role === 'admin' ? 'System Admin' : 'Owner Operations'}</button>}</div></header>
+    {(adminWorkspace || ownerWorkspace) ? <Suspense fallback={<p className="sysadmin-muted">Loading operations…</p>}><SystemAdminDashboard token={sessionStorage.getItem('aura_staff_token') || ''} role={adminWorkspace ? 'admin' : 'owner'} /></Suspense> : <div className="pos-body">
+      <aside className="pos-sidebar"><div className="sidebar-location"><Store size={17} /><div><strong>Ohemaaba</strong><small>Accra · Register 1</small></div></div><p className="sidebar-heading">REGISTER</p><nav className="sidebar-nav" aria-label="Register navigation"><button className={posView === 'sale' ? 'active' : ''} onClick={() => { setPosView('sale'); setMessage(''); }}><LayoutDashboard size={17} /> New sale</button><button className={posView === 'history' ? 'active' : ''} onClick={() => { setPosView('history'); setMessage(''); }}><ReceiptText size={17} /> Sales history</button>{['admin', 'owner'].includes(profile.role) && <button onClick={() => setWorkspace(profile.role === 'admin' ? 'admin' : 'owner')}><ShieldCheck size={17} /> {profile.role === 'admin' ? 'System admin' : 'Owner operations'}</button>}</nav><div className="sidebar-bottom"><div className="staff-identity"><span>{profile.name.slice(0,1).toUpperCase()}</span><div><strong>{profile.name}</strong><small>{profile.role}</small></div></div><button className="signout-button" onClick={() => void signOut()}><LogOut size={16} /> Sign out</button></div></aside>
+      <div className="pos-workspace">
       {posView === 'history' ? <section className="history-panel"><div className="history-heading"><div><p>AURA · REGISTER</p><h2>Sales history</h2><small>Recent in-store transactions</small></div><button className="history-refresh" onClick={() => setHistoryVersion(version => version + 1)}>Refresh</button></div>{message && <p className="sale-message" role="alert">{message}</p>}{historyLoading ? <p className="pos-empty">Loading sales…</p> : saleHistory.length ? <div className="history-list">{saleHistory.map(order => <article className="history-row" key={order.id}><div><strong>{order.id}</strong><small>{order.customerName} · {new Date(order.createdAt).toLocaleString()}</small></div><div><span className={`status status-${order.status}`}>{order.status}</span><small>{order.paymentMethod.replace('_', ' ')}</small></div><strong>{money(order.total)}</strong></article>)}</div> : <p className="pos-empty">No in-store sales have been completed yet.</p>}</section> : <section className="register">
-      <div className="catalog"><div className="catalog-heading"><div><h2>Find products</h2><p>Tap a product to add it to the current sale.</p></div><span>{filtered.length} products</span></div><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, SKU or scan code" aria-label="Find a product" /><div className="products">{filtered.map(product => {
+      <div className="catalog"><div className="catalog-heading"><div><h2>Find products</h2><p>Search or choose a category, then add an item to the sale.</p></div><span>{filtered.length} products</span></div><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search or scan barcode" aria-label="Find a product or scan barcode" /><nav className="product-category-nav" aria-label="Product categories"><button className={selectedCategory === 'all' ? 'active' : ''} onClick={() => setSelectedCategory('all')}>All items</button>{productCategories.map(category => <button key={category} className={selectedCategory === category ? 'active' : ''} onClick={() => setSelectedCategory(category)}>{category.replace(/[-_]/g, ' ').replace(/\b\w/g, char => char.toUpperCase())}</button>)}</nav><div className="products">{filtered.map(product => {
         const selection = variants[product.id] || { size: product.sizes?.[0] || '', color: product.colors?.[0] || '' };
         return <article key={product.id} className="pos-product"><img src={product.imageUrl} alt={product.name} /><div className="pos-product-copy"><h2>{product.name}</h2><p>{money(product.price)} · {product.stock} in stock</p></div>{(product.sizes?.length > 0 || product.colors?.length > 0) && <div className="variant-pickers">{product.sizes?.length > 0 && <select value={selection.size} aria-label={`Size for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, size: event.target.value } }))}>{product.sizes.map(size => <option key={size}>{size}</option>)}</select>}{product.colors?.length > 0 && <select value={selection.color} aria-label={`Color for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, color: event.target.value } }))}>{product.colors.map(color => <option key={color}>{color}</option>)}</select>}</div>}<button className="add-to-sale" disabled={product.stock < 1 || submitting} onClick={() => addToSale(product)}>{product.stock < 1 ? 'Sold out' : 'Add to sale'}</button></article>;
       })}</div>{filtered.length === 0 && <p className="pos-empty">No products match that search.</p>}</div>
@@ -204,9 +219,10 @@ export function PosApp() {
         {heldSales.length > 0 && <div className="held-sales"><div className="held-heading"><strong>Held sales</strong><span>{heldSales.length}</span></div>{heldSales.map(held => <div className="held-row" key={held.id}><div><strong>{held.customerName}</strong><small>{held.items.reduce((sum, line) => sum + line.quantity, 0)} items · {new Date(held.createdAt).toLocaleTimeString()}</small></div><div><button type="button" disabled={cart.length > 0} onClick={() => resumeHeldSale(held)}>Resume</button><button type="button" onClick={() => setHeldSales(current => current.filter(item => item.id !== held.id))} aria-label="Discard held sale">×</button></div></div>)}</div>}
         {message && <p className="sale-message" role="alert">{message}</p>}
         <div className="sale-lines">{cart.map(line => <div className="sale-line" key={saleLineKey(line)}><div className="sale-line-info"><strong>{line.product.name}</strong><small>{[line.size, line.color].filter(Boolean).join(' · ') || 'Standard'}</small><b>{money(line.product.price * line.quantity)}</b></div><div className="quantity-control"><button type="button" onClick={() => changeQuantity(line, -1)} aria-label={`Remove one ${line.product.name}`}>−</button><span>{line.quantity}</span><button type="button" disabled={line.quantity >= Math.min(line.product.stock, 50)} onClick={() => changeQuantity(line, 1)} aria-label={`Add one ${line.product.name}`}>+</button></div></div>)}{cart.length === 0 && <p className="pos-empty">No products in this sale yet.</p>}</div>
-        <form className="checkout-form" onSubmit={completeSale}><label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label><label>Email <span>(optional)</span><input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} placeholder="For the receipt" /></label><label>Sale discount (%)<input type="number" min="0" max="100" step="1" value={discountRate} onChange={event => setDiscountRate(Math.max(0, Math.min(100, Number(event.target.value))))} /></label><label>Payment method<select value={paymentMethod} onChange={event => { const method = event.target.value as typeof paymentMethod; setPaymentMethod(method); if (method !== 'cash') setAmountReceived(''); }}>{/* Cash records the amount tendered and change. */}<option value="cash">Cash</option><option value="card">Card</option><option value="mobile_money">Mobile Money</option></select></label>{paymentMethod === 'cash' && <label>Cash received<input required type="number" min={total.toFixed(2)} step="0.01" value={amountReceived} onChange={event => setAmountReceived(event.target.value)} placeholder={total.toFixed(2)} /></label>}<div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div>{paymentMethod === 'cash' && changeDue > 0 && <div><span>Change due</span><strong>{money(changeDue)}</strong></div>}</div><div className="checkout-actions"><button type="button" className="hold-sale" disabled={!cart.length || submitting} onClick={holdCurrentSale}>Hold sale</button><button className="complete-sale" disabled={!cart.length || submitting || (paymentMethod === 'cash' && Number(amountReceived) < total)}>{submitting ? 'Processing sale…' : `Finish sale · ${money(total)}`}</button></div></form>
+        <form className={`checkout-form checkout-${checkoutStep}`} onSubmit={completeSale}>{checkoutStep === 'sale' ? <><div className="sale-step-title"><strong>Customer</strong><span>Optional for a walk-in sale</span></div><label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label><label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} placeholder="Email for receipt" /></label><div className="sale-step-title"><strong>Sale discount</strong><span>Optional</span></div><label>Discount (%)<input type="number" min="0" max="100" step="1" value={discountRate} onChange={event => setDiscountRate(Math.max(0, Math.min(100, Number(event.target.value))))} /></label><div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div></div><div className="checkout-actions"><button type="button" className="hold-sale" disabled={!cart.length || submitting} onClick={holdCurrentSale}>Hold sale</button><button type="button" className="complete-sale" disabled={!cart.length} onClick={() => setCheckoutStep('payment')}>Payment · {money(total)}</button></div></> : <><div className="payment-step-heading"><button type="button" onClick={() => setCheckoutStep('sale')}>← Back to sale</button><div><strong>Payment</strong><span>Amount due {money(total)}</span></div></div><label>Payment method<select value={paymentMethod} onChange={event => { const method = event.target.value as typeof paymentMethod; setPaymentMethod(method); if (method !== 'cash') setAmountReceived(''); }}>{/* Cash records the amount tendered and change. */}<option value="cash">Cash</option><option value="card">Card</option><option value="mobile_money">Mobile Money</option></select></label>{paymentMethod === 'cash' && <><div className="cash-quick-amounts"><button type="button" onClick={() => setAmountReceived(total.toFixed(2))}>Exact</button>{[50, 100, 200].filter(value => value >= total).map(value => <button type="button" key={value} onClick={() => setAmountReceived(String(value))}>GH₵{value}</button>)}</div><label>Cash received<input required type="number" min={total.toFixed(2)} step="0.01" value={amountReceived} onChange={event => setAmountReceived(event.target.value)} placeholder={total.toFixed(2)} /></label></>}<div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div>{paymentMethod === 'cash' && amountReceived && <div><span>Change due</span><strong>{money(changeDue)}</strong></div>}</div><button className="complete-sale" disabled={!cart.length || submitting || (paymentMethod === 'cash' && Number(amountReceived) < total)}>{submitting ? 'Processing sale…' : `Finish sale · ${money(total)}`}</button></>}</form>
       </aside>
     </section>}
-      </div>}
+      </div>
+    </div>}
   </main>;
 }
