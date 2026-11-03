@@ -9,6 +9,7 @@
     "dev:storefront": "npm --prefix apps/storefront run dev",
     "dev:pos": "npm --prefix apps/pos run dev",
     "dev:api": "tsx apps/api/src/index.ts",
+    "dev:all": "node scripts/dev-all.mjs",
     "build:storefront": "npm --prefix apps/storefront run build",
     "build:pos": "npm --prefix apps/pos run build",
     "server": "tsx --env-file=.env server.ts",
