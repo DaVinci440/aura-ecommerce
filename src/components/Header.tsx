@@ -1,43 +1,29 @@
 import React, { useState } from 'react';
-import { Eye,  
-  ShoppingBag, 
-  Heart, 
-  User as UserIcon, 
+import { Eye,
+  ShoppingBag,
+  User as UserIcon,
   ShieldCheck, 
   SlidersHorizontal, 
   Terminal, 
   LogOut, 
   ChevronDown, 
-  Layers, 
-  Sparkles,
   Key,
-  Lock,
-  Search,
-  X
+  Lock
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './common/BrandLogo';
 
 export const Header: React.FC = () => {
-  const { 
-    viewMode, 
-    setViewMode, 
-    currentUser, 
-    logout, 
-    cartCount, 
-    setIsCartOpen, 
-    wishlist, 
-    setIsAuthModalOpen, 
+  const {
+    viewMode,
+    setViewMode,
+    currentUser,
+    logout,
+    setIsAuthModalOpen,
     setAuthStep,
-    switchUserPreset,
-    searchQuery,
-    setSearchQuery,
-    isChatOpen,
-    setIsChatOpen
   } = useStore();
 
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [isSearchExpanded, setIsSearchExpanded] = useState(false);
 
   const openOwnerRegistration = () => {
     window.history.pushState({}, '', '/owner/register');
@@ -76,17 +62,6 @@ export const Header: React.FC = () => {
             <span>JWT Inspector</span>
           </button>}
 
-          {currentUser?.role === 'admin' && (
-            <div className="hidden sm:flex items-center bg-slate-800 rounded-md p-0.5 text-[11px] border border-slate-700">
-              <span className="text-slate-400 px-1.5">Admin session</span>
-              <button
-                onClick={() => switchUserPreset('customer')}
-                className="px-2 py-0.5 rounded transition text-slate-400 hover:text-slate-200"
-              >
-                Exit preview
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -96,27 +71,15 @@ export const Header: React.FC = () => {
           {/* Logo & Brand Identity */}
           <div className="flex items-center space-x-6 lg:space-x-8">
             <button 
-              onClick={() => setViewMode('store')}
+              onClick={() => setViewMode('pos')}
               className="flex items-center text-left group focus:outline-none"
-              aria-label="Modest &amp; Stylish by Ohemaaba - Home"
+              aria-label="Modest &amp; Stylish by Ohemaaba staff portal"
             >
               <BrandLogo variant="horizontal" size="md" theme="dark" />
             </button>
 
             {/* Navigation Tabs */}
             <nav className="hidden md:flex items-center space-x-1">
-              <button
-                id="nav-storefront-btn"
-                onClick={() => setViewMode('store')}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition flex items-center space-x-1.5 ${
-                  viewMode === 'store' 
-                    ? 'text-indigo-950 bg-indigo-50 font-semibold border border-indigo-200/60' 
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                <span>Boutique Catalog</span>
-              </button>
-
               {currentUser?.role === 'admin' && <button
                 id="nav-specs-btn"
                 onClick={() => setViewMode('specs')}
@@ -132,24 +95,6 @@ export const Header: React.FC = () => {
                   API + ERD
                 </span>
               </button>}
-
-              {/* Ohemaaba AI Stylist Button */}
-              <button
-                id="nav-ai-stylist-btn"
-                onClick={() => setIsChatOpen(!isChatOpen)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center space-x-1.5 ${
-                  isChatOpen 
-                    ? 'text-white bg-indigo-600 shadow-xs' 
-                    : 'text-indigo-900 bg-indigo-50/80 hover:bg-indigo-100/80 border border-indigo-200/80'
-                }`}
-                title="Ohemaaba AI Personal Stylist & Trend Assistant"
-              >
-                <Sparkles className="w-4 h-4 text-indigo-500" />
-                <span>Stylist AI &amp; Trends</span>
-                <span className="bg-indigo-600 text-white text-[9px] px-1.5 py-0.2 rounded font-mono font-bold">
-                  Gemini
-                </span>
-              </button>
 
               {(currentUser?.role === 'admin') && (
                 <button
@@ -215,76 +160,6 @@ export const Header: React.FC = () => {
 
           {/* Right Action Icons & Auth */}
           <div className="flex items-center space-x-3 sm:space-x-4">
-            {/* Search Bar */}
-            <div className="relative">
-              {isSearchExpanded ? (
-                <div className="flex items-center bg-slate-100 rounded-full px-3 py-1.5 w-48 sm:w-64 border border-slate-300">
-                  <Search className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search silk, dresses..."
-                    className="w-full bg-transparent text-xs text-slate-800 focus:outline-none placeholder-slate-400"
-                    autoFocus
-                  />
-                  <button 
-                    onClick={() => {
-                      setSearchQuery('');
-                      setIsSearchExpanded(false);
-                    }}
-                    className="text-slate-400 hover:text-slate-600 ml-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  onClick={() => setIsSearchExpanded(true)}
-                  className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-full transition"
-                  title="Search products"
-                >
-                  <Search className="w-5 h-5" />
-                </button>
-              )}
-            </div>
-
-            {/* Wishlist */}
-            <button
-              onClick={() => {
-                if (!currentUser) {
-                  setAuthStep('login');
-                  setIsAuthModalOpen(true);
-                } else {
-                  setViewMode('profile');
-                }
-              }}
-              className="relative p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-full transition"
-              title="Saved Wishlist"
-            >
-              <Heart className="w-5 h-5" />
-              {wishlist.length > 0 && (
-                <span className="absolute top-0 right-0 w-4 h-4 bg-rose-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-                  {wishlist.length}
-                </span>
-              )}
-            </button>
-
-            {/* Cart Button */}
-            <button
-              id="cart-drawer-toggle-btn"
-              onClick={() => setIsCartOpen(true)}
-              className="relative p-2 text-slate-800 hover:text-slate-950 hover:bg-slate-100 rounded-full transition"
-              title="Shopping Cart"
-            >
-              <ShoppingBag className="w-5 h-5" />
-              {cartCount > 0 && (
-                <span className="absolute top-0 right-0 w-4 h-4 bg-indigo-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs">
-                  {cartCount}
-                </span>
-              )}
-            </button>
-
             {/* Authentication / User Account */}
             {currentUser ? (
               <div className="relative">
@@ -331,17 +206,6 @@ export const Header: React.FC = () => {
                     </div>
 
                     <div className="py-1">
-                      {(currentUser.role === 'admin' || currentUser.role === 'owner') && <button
-                        onClick={() => {
-                          setViewMode('profile');
-                          setIsUserMenuOpen(false);
-                        }}
-                        className="w-full text-left px-4 py-2 text-xs text-slate-700 hover:bg-slate-50 flex items-center space-x-2"
-                      >
-                        <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-                        <span>My Account &amp; Order History</span>
-                      </button>}
-
                       {currentUser.role === 'admin' && (
                         <button
                           onClick={() => {
@@ -456,14 +320,6 @@ export const Header: React.FC = () => {
 
       {/* Mobile subnav bar */}
       <div className="flex md:hidden border-t border-slate-200 px-4 py-2 bg-slate-50 space-x-2 overflow-x-auto">
-        <button
-          onClick={() => setViewMode('store')}
-          className={`px-3 py-1 text-xs rounded-md font-medium whitespace-nowrap ${
-            viewMode === 'store' ? 'bg-slate-900 text-white' : 'text-slate-700 bg-white border border-slate-200'
-          }`}
-        >
-          Boutique
-        </button>
         {currentUser?.role === 'admin' && <button
           onClick={() => setViewMode('specs')}
           className={`px-3 py-1 text-xs rounded-md font-medium whitespace-nowrap flex items-center space-x-1 ${
@@ -484,7 +340,7 @@ export const Header: React.FC = () => {
           <span>Sales Desk</span>
         </button>
         )}
-          {(currentUser?.role === 'admin' || currentUser?.role === 'owner') && (
+          {currentUser?.role === 'admin' && (
         <button
           onClick={() => {
             setViewMode('admin');
@@ -497,14 +353,6 @@ export const Header: React.FC = () => {
           <span>Admin Dashboard</span>
         </button>
         )}
-        <button
-          onClick={() => setViewMode('profile')}
-          className={`px-3 py-1 text-xs rounded-md font-medium whitespace-nowrap ${
-            viewMode === 'profile' ? 'bg-slate-900 text-white' : 'text-slate-700 bg-white border border-slate-200'
-          }`}
-        >
-          My Profile
-        </button>
       </div>
     </header>
   );

@@ -1,47 +1,31 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Header } from './components/Header';
-import { HeroBanner } from './components/storefront/HeroBanner';
-import { ProductCatalog } from './components/storefront/ProductCatalog';
-import { ProductDetailModal } from './components/storefront/ProductDetailModal';
-import { CartDrawer } from './components/storefront/CartDrawer';
-import { CheckoutModal } from './components/storefront/CheckoutModal';
-import { CustomerProfile } from './components/profile/CustomerProfile';
-import { AdminDashboard } from './components/admin/AdminDashboard';
-import { OwnerDashboard } from './components/owner/OwnerDashboard';
-import { SalesDashboard } from './components/sales/SalesDashboard';
-import { POSDashboard } from './components/sales/POSDashboard';
-import { SpecsHub } from './components/specs/SpecsHub';
 import { AuthModal } from './components/auth/AuthModal';
 import { RoleAuthPage } from './components/auth/RoleAuthPage';
-import { OhemaabaAssistant } from './components/ai/OhemaabaAssistant';
-import { Footer } from './components/Footer';
-import { CheckCircle, AlertCircle, Info, X } from 'lucide-react';
+import { CheckCircle, AlertCircle, Info } from 'lucide-react';
+
+const AdminDashboard = React.lazy(() => import('./components/admin/AdminDashboard').then(module => ({ default: module.AdminDashboard })));
+const OwnerDashboard = React.lazy(() => import('./components/owner/OwnerDashboard').then(module => ({ default: module.OwnerDashboard })));
+const SalesDashboard = React.lazy(() => import('./components/sales/SalesDashboard').then(module => ({ default: module.SalesDashboard })));
+const POSDashboard = React.lazy(() => import('./components/sales/POSDashboard').then(module => ({ default: module.POSDashboard })));
+const SpecsHub = React.lazy(() => import('./components/specs/SpecsHub').then(module => ({ default: module.SpecsHub })));
 
 const MainContent: React.FC = () => {
-  const { viewMode, notification, currentUser, setViewMode, showNotification } = useStore();
+  const { viewMode, notification, currentUser, setViewMode } = useStore();
 
   React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const payment = params.get('payment');
-    if (!payment) return;
-    if (payment === 'success') showNotification(`Payment verified. Order ${params.get('order') || ''} is confirmed.`, 'success');
-    else showNotification('Payment was not completed. Your order is still pending; contact the store if you were charged.', 'error');
-    window.history.replaceState({}, '', window.location.pathname);
-  }, [showNotification]);
+    const allowed = viewMode === 'admin' || viewMode === 'specs'
+      ? currentUser?.role === 'admin'
+      : viewMode === 'owner-dashboard'
+        ? currentUser?.role === 'owner'
+        : ['sales','admin','owner'].includes(currentUser?.role || '');
+    if (!allowed) setViewMode('pos');
+  }, [viewMode, currentUser, setViewMode]);
 
   React.useEffect(() => {
-    if (viewMode === 'admin' && currentUser?.role !== 'admin') {
-      setViewMode('store');
-    }
-    if (viewMode === 'owner-dashboard' && currentUser?.role !== 'owner') {
-      setViewMode('store');
-    }
-    if ((viewMode === 'sales-dashboard' || viewMode === 'pos') && !['sales','admin','owner'].includes(currentUser?.role || '')) {
-      setViewMode('store');
-    }
-    if (viewMode === 'specs' && currentUser?.role !== 'admin') {
-      setViewMode('store');
+    if (['sales','admin','owner'].includes(currentUser?.role || '') && (viewMode === 'store' || viewMode === 'profile')) {
+      setViewMode('pos');
     }
   }, [viewMode, currentUser, setViewMode]);
 
@@ -68,58 +52,29 @@ const MainContent: React.FC = () => {
 
       {/* Dynamic View Controller */}
       <main className="flex-1">
-        {viewMode === 'store' && (
-          <div className="animate-in fade-in duration-150">
-            <HeroBanner />
-            <ProductCatalog />
-          </div>
-        )}
-
-        {viewMode === 'profile' && (
-          <div className="animate-in fade-in duration-150">
-            <CustomerProfile />
-          </div>
-        )}
-
-        {viewMode === 'owner-dashboard' && currentUser?.role === 'owner' && (
-          <div className="animate-in fade-in duration-150">
-            <OwnerDashboard />
-          </div>
-        )}
-
-        {viewMode === 'admin' && currentUser?.role === 'admin' && (
-          <div className="animate-in fade-in duration-150">
-            <AdminDashboard />
-          </div>
-        )}
-
-        {viewMode === 'sales-dashboard' && currentUser?.role === 'sales' && (
-          <div className="animate-in fade-in duration-150">
-            <SalesDashboard />
-          </div>
-        )}
-
-        {viewMode === 'specs' && currentUser?.role === 'admin' && (
-          <div className="animate-in fade-in duration-150">
-            <SpecsHub />
-          </div>
-        )}
-
-        {viewMode === 'pos' && ['sales','admin','owner'].includes(currentUser?.role || '') && (
-          <div className="animate-in fade-in duration-150">
-            <POSDashboard />
-          </div>
-        )}
+        <Suspense fallback={<div className="flex min-h-[50vh] items-center justify-center text-sm text-slate-500">Loading staff workspace…</div>}>
+          {viewMode === 'owner-dashboard' && currentUser?.role === 'owner' && (
+            <div className="animate-in fade-in duration-150"><OwnerDashboard /></div>
+          )}
+          {viewMode === 'admin' && currentUser?.role === 'admin' && (
+            <div className="animate-in fade-in duration-150"><AdminDashboard /></div>
+          )}
+          {viewMode === 'sales-dashboard' && currentUser?.role === 'sales' && (
+            <div className="animate-in fade-in duration-150"><SalesDashboard /></div>
+          )}
+          {viewMode === 'specs' && currentUser?.role === 'admin' && (
+            <div className="animate-in fade-in duration-150"><SpecsHub /></div>
+          )}
+          {viewMode === 'pos' && ['sales','admin','owner'].includes(currentUser?.role || '') && (
+            <div className="animate-in fade-in duration-150"><POSDashboard /></div>
+          )}
+        </Suspense>
       </main>
 
-      {/* Overlays & Modals */}
-      <ProductDetailModal />
-      <CartDrawer />
-      <CheckoutModal />
-      <OhemaabaAssistant />
-
-      {/* Global Footer */}
-      <Footer />
+      <footer className="border-t border-slate-800 bg-slate-950 px-4 py-5 text-center text-xs text-slate-400">
+        Modest &amp; Stylish by Ohemaaba · Staff operations portal
+      </footer>
+      <AuthModal />
     </div>
   );
 };
@@ -149,6 +104,10 @@ export default function App() {
   const [path, setPath] = React.useState(() => window.location.pathname);
 
   const navigate = (nextPath: string) => {
+    if (nextPath.startsWith('/shop')) {
+      window.location.assign(nextPath);
+      return;
+    }
     window.history.pushState({}, '', nextPath);
     setPath(nextPath);
   };
@@ -162,15 +121,26 @@ export default function App() {
   return (
     <StoreProvider>
       {path === '/auth' && <RoleAuthPage mode="staff-auth" onNavigate={navigate} />}
-      {path === '/login' && <RoleAuthPage mode="customer-login" onNavigate={navigate} />}
-      {path === '/customer/auth' && <RoleAuthPage mode="customer-login" onNavigate={navigate} />}
       {path === '/admin/login' && <RoleAuthPage mode="admin-login" onNavigate={navigate} />}
       {path === '/sales/login' && <RoleAuthPage mode="sales-login" onNavigate={navigate} />}
       {path === '/sales/register' && <RoleAuthPage mode="sales-register" onNavigate={navigate} />}
       {path === '/owner/register' && <RoleAuthPage mode="owner-register" onNavigate={navigate} />}
       {['/admin/dashboard', '/owner/dashboard', '/sales-dashboard'].includes(path) && <DashboardRoute path={path} />}
-      {!['/auth', '/login', '/customer/auth', '/admin/login', '/sales/login', '/sales/register', '/owner/register', '/admin/dashboard', '/owner/dashboard', '/sales-dashboard'].includes(path) && <MainContent />}
-      <AuthModal />
+      {!['/auth', '/admin/login', '/sales/login', '/sales/register', '/owner/register', '/admin/dashboard', '/owner/dashboard', '/sales-dashboard'].includes(path) && (
+        <StaffEntry onNavigate={navigate} />
+      )}
     </StoreProvider>
   );
 }
+
+const StaffEntry: React.FC<{ onNavigate: (path: string) => void }> = ({ onNavigate }) => {
+  const { currentUser, setViewMode } = useStore();
+  const isStaff = ['sales','admin','owner'].includes(currentUser?.role || '');
+
+  React.useEffect(() => {
+    if (isStaff) setViewMode('pos');
+  }, [isStaff, setViewMode]);
+
+  if (!isStaff) return <RoleAuthPage mode="staff-auth" onNavigate={onNavigate} />;
+  return <MainContent />;
+};

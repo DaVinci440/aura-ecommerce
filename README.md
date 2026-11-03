@@ -1,6 +1,24 @@
-# aura-ecommerce
+# Aura — Modest & Stylish by Ohemaaba
 
-POS for Modest and Stylish
+Shared commerce platform for the customer website and the in-store POS.
+
+## Two customer and staff experiences
+
+- **Customer website:** `website/` is its own React/Vite frontend. In production it is served at `/shop/`; run it during development with `npm run dev:website` (Vite port 5174).
+- **Staff POS and operations:** `src/` is the staff frontend, including POS, sales, owner, and admin screens. Run it with `npm run dev` (Vite port 5173). Staff sign-in starts at `/auth`.
+- **Shared backend:** both frontends call the same Express API (`npm run server`, port 3000) and Supabase project. Products and stock are shared; online and POS orders are stored together with a channel that identifies where each order came from. The server recalculates prices and validates stock.
+
+For local development, start the backend and both frontends in separate terminals:
+
+```sh
+npm run server
+npm run dev
+npm run dev:website
+```
+
+Both Vite servers proxy `/api` requests to the backend. In production, `npm run build` builds both frontends; the server hosts the customer site under `/shop/` and the staff app at `/`.
+
+The staff frontend is a staff portal: unauthenticated visitors see staff sign-in, and customer accounts are sent to `/shop/`. Customer browsing, cart, and online checkout live in `website/` only.
 
 ## Supabase Auth setup
 

@@ -63,7 +63,7 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
       currentUser.role === 'owner' ? '/owner/dashboard'
         : currentUser.role === 'admin' ? '/admin/dashboard'
         : currentUser.role === 'sales' ? '/sales-dashboard'
-        : '/store'
+        : '/shop/'
     );
   }, [currentUser, isLoginMode, isPasswordRecovery, onNavigate]);
 
@@ -103,7 +103,7 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
       if (created) onNavigate('/admin/dashboard');
     } else if (mode === 'owner-register') {
       const created = await createOwnerAccount(name, email, password, role);
-      if (created) onNavigate(role === 'sales' ? '/sales/login' : '/store');
+      if (created) onNavigate(role === 'sales' ? '/sales/login' : '/shop/');
     } else {
       // The backend authenticates every portal (customer/admin/sales) with
       // { email, password } — there is no separate "username" concept. The
@@ -123,7 +123,7 @@ export const RoleAuthPage: React.FC<RoleAuthPageProps> = ({ mode, onNavigate }) 
             ? '/admin/dashboard'
             : authenticatedRole === 'sales'
             ? '/sales-dashboard'
-            : '/store'
+            : '/shop/'
         );
       } else if (authenticatedRole !== 'mfa_required' && authStep !== '2fa') {
         setCredentialError('Email or password is incorrect, or this account is not authorized for this portal.');
