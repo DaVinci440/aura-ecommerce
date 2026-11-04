@@ -28,6 +28,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate production configuration
+        run: node scripts/validate-pos-release-env.mjs
+        env:
+          POS_RELEASE_API_BASE_URL: ${{ inputs.api_base_url }}
+          POS_RELEASE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

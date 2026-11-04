@@ -20,6 +20,7 @@
     "build:website": "vite build --config website/vite.config.ts",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
+    "test:pos:reliability": "tsx --test tests/pos-reliability.test.ts",
     "seed-system-admin": "tsx --env-file=.env backend/auth/seed-system-admin.ts",
     "provision-account": "tsx --env-file=.env backend/auth/provision-account.ts",
     "reassign-role": "tsx --env-file=.env backend/auth/reassign-role.ts",

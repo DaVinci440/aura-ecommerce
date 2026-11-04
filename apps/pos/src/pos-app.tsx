@@ -1,8 +1,9 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { LayoutDashboard, LogOut, ReceiptText, ShieldCheck, Store } from 'lucide-react';
-import type { CatalogProduct, SessionProfile } from '../../../packages/contracts/src/index';
+import type { CatalogProduct, PosFeatureSettings, SessionProfile } from '../../../packages/contracts/src/index';
+import './offline.css';
 import { apiFetch } from './api';
-import { cacheProducts, createClientSaleId, getCachedProducts, getCachedRegister, hasOfflinePin, isDesktopPos, listQueuedSales, queueSale, removeQueuedSale, setCachedRegister, setOfflinePin, updateQueuedSale, verifyOfflinePin, type OfflineSale } from './offline-store';
+import { cacheProducts, createClientSaleId, getCachedProducts, getCachedRegister, getOfflinePinLockoutSeconds, hasOfflinePin, isDesktopPos, listQueuedSales, queueSale, removeQueuedSale, setCachedRegister, setOfflinePin, updateQueuedSale, verifyOfflinePin, type OfflineSale } from './offline-store';
 
 const SystemAdminDashboard = React.lazy(() => import('./system-admin-dashboard').then(module => ({ default: module.SystemAdminDashboard })));
 
@@ -10,8 +11,19 @@ type SaleLine = { product: CatalogProduct; quantity: number; size: string; color
 type SaleReceipt = { id: string; total: number; subtotal: number; tax: number; discount: number; customerName: string; customerEmail?: string; paymentMethod: string; change: number; items: SaleLine[] };
 type HeldSale = { id: string; createdAt: string; items: SaleLine[]; customerName: string; customerEmail: string; paymentMethod: 'cash' | 'card' | 'mobile_money'; discountRate: number };
 type SaleHistoryOrder = { id: string; customerName: string; total: number; status: string; paymentMethod: string; createdAt: string; items: SaleLine[] };
-type RegisterSession = { id: string; registerName: string; openedBy: string; openedAt: string; openingCash: number; expectedCash: number; offline?: boolean };
+type RegisterSession = { id: string; registerName: string; openedBy: string; openedAt: string; openingCash: number; expectedCash: number; offline?: boolean; clientSessionId?: string; closedOffline?: boolean; closingCash?: number };
 type ClosedRegisterSummary = { expectedCash: number; closingCash: number; cashVariance: number };
+const defaultPosFeatureSettings: PosFeatureSettings = { barcodeEnabled: false, cashRegisterEnabled: true };
+function readPosFeatureSettings(): PosFeatureSettings {
+  try {
+    const saved = JSON.parse(localStorage.getItem('aura_pos_feature_settings') || '{}');
+    return {
+      barcodeEnabled: typeof saved.barcodeEnabled === 'boolean' ? saved.barcodeEnabled : defaultPosFeatureSettings.barcodeEnabled,
+      cashRegisterEnabled: typeof saved.cashRegisterEnabled === 'boolean' ? saved.cashRegisterEnabled : defaultPosFeatureSettings.cashRegisterEnabled,
+    };
+  }
+  catch { return defaultPosFeatureSettings; }
+}
 const saleLineKey = (line: Pick<SaleLine, 'product' | 'size' | 'color'>) => `${line.product.id}:${line.size}:${line.color}`;
 const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -64,8 +76,23 @@ export function PosApp() {
   const [queuedCount, setQueuedCount] = useState(0);
   const [queuedSales, setQueuedSales] = useState<OfflineSale[]>([]);
   const [syncVersion, setSyncVersion] = useState(0);
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+  const [pendingRegisterId, setPendingRegisterId] = useState<string | null>(null);
+  const [posSettings, setPosSettings] = useState<PosFeatureSettings>(readPosFeatureSettings);
+
+  const updatePosSettings = (settings: PosFeatureSettings) => {
+    setPosSettings(settings);
+    try { localStorage.setItem('aura_pos_feature_settings', JSON.stringify(settings)); } catch { /* The online settings remain available for this session. */ }
+  };
 
   const refreshQueueCount = async () => { const pending = await listQueuedSales(); setQueuedSales(pending); setQueuedCount(pending.length); };
+
+  useEffect(() => {
+    const updateConnectivity = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', updateConnectivity);
+    window.addEventListener('offline', updateConnectivity);
+    return () => { window.removeEventListener('online', updateConnectivity); window.removeEventListener('offline', updateConnectivity); };
+  }, []);
 
   useEffect(() => {
     const token = sessionStorage.getItem('aura_staff_token');
@@ -84,24 +111,35 @@ export function PosApp() {
 
   useEffect(() => {
     if (!profile) return;
-    apiFetch('/api/store/products').then(response => response.json()).then(async data => { const catalog = data.products || []; setProducts(catalog); await cacheProducts(catalog); })
+    if (offlineMode || !isOnline) { void getCachedProducts().then(setProducts); return; }
+    apiFetch('/api/store/pos-products', { headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` } }).then(response => response.json()).then(async data => { const catalog = data.products || []; setProducts(catalog); await cacheProducts(catalog); })
       .catch(async () => { const cached = await getCachedProducts(); setProducts(cached); if (!cached.length) setMessage('No saved catalog is available. Connect to the internet to load products first.'); });
-  }, [profile]);
+  }, [profile, offlineMode, isOnline]);
+
+  useEffect(() => {
+    if (!profile || offlineMode || !isOnline) return;
+    apiFetch('/api/store/pos-settings', { headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` } })
+      .then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || 'POS settings are unavailable'); updatePosSettings(data.settings); })
+      .catch(reason => setMessage(reason instanceof Error ? reason.message : 'POS settings are unavailable.'));
+  }, [profile, offlineMode, isOnline]);
 
   useEffect(() => {
     if (!profile) return;
+    if (!posSettings.cashRegisterEnabled) { setRegisterSession(null); setRegisterLoading(false); return; }
     setRegisterLoading(true);
     apiFetch('/api/store/register-session', { headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` } })
       .then(async response => {
         const result = await response.json().catch(() => null);
         if (!response.ok) throw new Error(result?.error || 'Could not load the register status.');
+        const cached=await getCachedRegister();
+        if(cached?.offline){setRegisterSession(cached.closedOffline?null:cached);setRegisterCashInput(String(cached.expectedCash));return;}
         setRegisterSession(result.session || null);
         await setCachedRegister(result.session ? { ...result.session, offline: false } : null);
         setRegisterCashInput(String(result.session?.expectedCash ?? 0));
       })
-      .catch(async reason => { const cached = await getCachedRegister(); setRegisterSession(cached); setRegisterCashInput(String(cached?.expectedCash ?? 0)); if (!cached) setRegisterMessage(reason instanceof Error ? reason.message : 'Could not load the register status.'); })
+      .catch(async reason => { const cached = await getCachedRegister(); setRegisterSession(cached?.closedOffline?null:cached); setRegisterCashInput(String(cached?.expectedCash ?? 0)); if (!cached) setRegisterMessage(reason instanceof Error ? reason.message : 'Could not load the register status.'); })
       .finally(() => setRegisterLoading(false));
-  }, [profile]);
+  }, [profile, posSettings.cashRegisterEnabled]);
 
   useEffect(() => {
     if (!profile) return;
@@ -130,27 +168,26 @@ export function PosApp() {
 
   useEffect(() => { void refreshQueueCount(); }, [profile]);
   useEffect(() => {
-    if (!profile || offlineMode || !navigator.onLine) return;
+    if (!profile || offlineMode || !isOnline) return;
     const sync = async () => {
       const cachedRegister = await getCachedRegister();
-      if (cachedRegister?.offline) {
+      let registerForSync: RegisterSession | null = cachedRegister;
+      if (cachedRegister?.offline && posSettings.cashRegisterEnabled) {
+        const waitingSales=await listQueuedSales();
+        if(cachedRegister.closedOffline&&waitingSales.length===0){await setCachedRegister(null);setPendingRegisterId(null);setRegisterSession(null);setMessage('Offline register close reconciled. There were no offline sales to upload.');await refreshQueueCount();return;}
         try {
           const headers = { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` };
-          const statusResponse = await apiFetch('/api/store/register-session', { headers });
-          const statusResult = await statusResponse.json().catch(() => null);
-          if (!statusResponse.ok) return;
-          let activeSession = statusResult.session;
-          if (!activeSession) {
-            const opened = await apiFetch('/api/store/register-session/open', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ openingCash: cachedRegister.openingCash }) });
-            const openedResult = await opened.json().catch(() => null);
-            if (!opened.ok) return;
-            activeSession = openedResult.session;
-          }
-          await setCachedRegister({ ...activeSession, offline: false });
-          setRegisterSession({ ...activeSession, offline: false });
-        } catch { return; }
+          const clientSessionId=cachedRegister.clientSessionId||cachedRegister.id.replace(/^offline-/,'');
+          if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientSessionId)){setMessage('This offline register needs manual review before its sales can sync.');return;}
+          const opened = await apiFetch('/api/store/register-session/open', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ openingCash: cachedRegister.openingCash, clientSessionId }) });
+          const openedResult = await opened.json().catch(() => null);
+          if (!opened.ok) { setMessage(openedResult?.error||'Could not reopen the offline register yet. Its sales remain safely queued.'); return; }
+          registerForSync={...cachedRegister,...openedResult.session,clientSessionId,offline:false};
+          await setCachedRegister({ ...registerForSync, offline: false });
+          setRegisterSession(cachedRegister.closedOffline?null:registerForSync);
+        } catch { setMessage('Could not reconnect the offline register. Its sales remain safely queued.');return; }
       }
-      let syncedAny = false;
+      let syncedCount = 0;
       for (const sale of await listQueuedSales()) {
         if (sale.status === 'needs_review') continue;
         await updateQueuedSale(sale.clientSaleId, 'syncing');
@@ -160,22 +197,32 @@ export function PosApp() {
           if (!response.ok) {
             if (response.status === 401) { await updateQueuedSale(sale.clientSaleId, 'queued', result?.error || 'Sign in online to sync.'); break; }
             await updateQueuedSale(sale.clientSaleId, 'needs_review', result?.error || 'Sale could not be synced.');
-          } else { await removeQueuedSale(sale.clientSaleId); syncedAny = true; }
+          } else { await removeQueuedSale(sale.clientSaleId); syncedCount += 1; }
         } catch { await updateQueuedSale(sale.clientSaleId, 'queued', 'Waiting for the internet connection.'); break; }
       }
-      if (syncedAny) {
-        const response = await apiFetch('/api/store/products');
+      const remainingSales=await listQueuedSales();
+      if(!posSettings.cashRegisterEnabled&&cachedRegister?.offline&&remainingSales.length===0){await setCachedRegister(null);setPendingRegisterId(null);setRegisterSession(null);}
+      if(cachedRegister?.closedOffline&&remainingSales.length===0&&registerForSync&&!registerForSync.offline){
+        try{
+          const response=await apiFetch(`/api/store/register-session/${encodeURIComponent(registerForSync.id)}/close`,{method:'POST',headers:{Authorization:`Bearer ${sessionStorage.getItem('aura_staff_token')||''}`,'Content-Type':'application/json'},body:JSON.stringify({closingCash:Number(cachedRegister.closingCash||0)})});
+          const result=await response.json().catch(()=>null);
+          if(!response.ok){setMessage(result?.error||'Sales synced, but the offline register close needs manager review.');await refreshQueueCount();return;}
+          setClosedRegisterSummary(result.session);await setCachedRegister(null);setPendingRegisterId(null);setRegisterSession(null);setRegisterCashInput('0');setRegisterMessage('Offline register and cash count reconciled.');
+        }catch{setMessage('Sales synced, but the offline register close is waiting for a connection.');return;}
+      }
+      if (syncedCount > 0) {
+        const response = await apiFetch('/api/store/pos-products', { headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` } });
         if (response.ok) { const data = await response.json(); const catalog = data.products || []; setProducts(catalog); await cacheProducts(catalog); }
+        setHistoryVersion(version => version + 1);
+        setMessage(`Synced ${syncedCount} offline sale${syncedCount === 1 ? '' : 's'} to the shared POS.`);
       }
       await refreshQueueCount();
     };
     void sync();
-    window.addEventListener('online', sync);
-    return () => window.removeEventListener('online', sync);
-  }, [profile, offlineMode, syncVersion]);
+  }, [profile, offlineMode, syncVersion, isOnline, posSettings.cashRegisterEnabled]);
 
   const productCategories = useMemo(() => [...new Set(products.map(product => product.category))].sort(), [products]);
-  const filtered = useMemo(() => products.filter(product => (selectedCategory === 'all' || product.category === selectedCategory) && `${product.id} ${product.name} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query, selectedCategory]);
+  const filtered = useMemo(() => products.filter(product => (selectedCategory === 'all' || product.category === selectedCategory) && `${product.id} ${product.name} ${product.category} ${posSettings.barcodeEnabled ? product.barcode || '' : ''}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query, selectedCategory, posSettings.barcodeEnabled]);
   const subtotal = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const discount = Number((subtotal * discountRate / 100).toFixed(2));
   const taxableSubtotal = Math.max(0, subtotal - discount);
@@ -235,7 +282,7 @@ export function PosApp() {
           paymentMethod,
           discountRate,
           amountReceived: paymentMethod === 'cash' ? Number(amountReceived || 0) : null,
-          items: cart.map(line => ({ productId: line.product.id, quantity: line.quantity, size: line.size || null, color: line.color || null })),
+          items: cart.map(line => ({ productId: line.product.id, quantity: line.quantity, size: line.size || null, color: line.color || null, unitPrice: line.product.price, offlinePriceProof: line.product.offlinePriceProof })),
         };
       const saveOfflineSale = async () => {
         if (paymentMethod !== 'cash') { setMessage('Offline sales can only be recorded as cash. Reconnect to process card or Mobile Money payments.'); return; }
@@ -244,7 +291,7 @@ export function PosApp() {
         for (const line of cart) soldQuantities.set(line.product.id, (soldQuantities.get(line.product.id) || 0) + line.quantity);
         const locallyUpdatedCatalog = products.map(product => ({ ...product, stock: Math.max(0, product.stock - (soldQuantities.get(product.id) || 0)) }));
         setProducts(locallyUpdatedCatalog); await cacheProducts(locallyUpdatedCatalog);
-        if (registerSession && paymentMethod === 'cash') {
+        if (posSettings.cashRegisterEnabled && registerSession && paymentMethod === 'cash') {
           const updatedRegister = { ...registerSession, expectedCash: registerSession.expectedCash + total };
           setRegisterSession(updatedRegister); await setCachedRegister({ ...updatedRegister, offline: Boolean(updatedRegister.offline) });
         }
@@ -253,7 +300,7 @@ export function PosApp() {
         setMessage('Sale saved on this device. It will sync when the POS reconnects.');
         await refreshQueueCount();
       };
-      if (offlineMode || !navigator.onLine) {
+      if (offlineMode || !isOnline) {
         if (paymentMethod !== 'cash') { setMessage('Offline sales can only be recorded as cash. Reconnect to process card or Mobile Money payments.'); return; }
         await saveOfflineSale();
         return;
@@ -274,7 +321,7 @@ export function PosApp() {
       setDiscountRate(0);
       setAmountReceived('');
       setCheckoutStep('sale');
-      void apiFetch('/api/store/products').then(res => res.ok ? res.json() : null).then(async refreshed => {
+      void apiFetch('/api/store/pos-products', { headers: { Authorization: `Bearer ${token}` } }).then(res => res.ok ? res.json() : null).then(async refreshed => {
         if (refreshed) { setProducts(refreshed.products || []); await cacheProducts(refreshed.products || []); }
       }).catch(() => undefined);
     } catch (reason) {
@@ -290,20 +337,25 @@ export function PosApp() {
     sessionStorage.removeItem('aura_staff_token');
     sessionStorage.removeItem('aura_staff_email');
     setOfflineMode(false);
+    setOfflineLogin(false);
     setProfile(null);
   };
 
   const openRegister = async (event: React.FormEvent) => {
     event.preventDefault(); setRegisterLoading(true); setRegisterMessage(''); setClosedRegisterSummary(null);
     try {
-      if (offlineMode || !navigator.onLine) {
-        const localSession = { id: `offline-${crypto.randomUUID()}`, registerName: 'Main register', openedBy: profile?.id || '', openedAt: new Date().toISOString(), openingCash: Number(registerCashInput), expectedCash: Number(registerCashInput), offline: true };
+      if (!posSettings.cashRegisterEnabled) { setRegisterMessage('Cash register tracking is turned off for this store.'); return; }
+      const pendingRegister=await getCachedRegister();
+      if(pendingRegister?.closedOffline){setRegisterMessage('Reconnect and sync the previous offline register before opening another shift.');setRegisterLoading(false);return;}
+      const clientSessionId=pendingRegisterId||crypto.randomUUID();setPendingRegisterId(clientSessionId);
+      if (offlineMode || !isOnline) {
+        const localSession = { id: `offline-${clientSessionId}`, clientSessionId, registerName: 'Main register', openedBy: profile?.id || '', openedAt: new Date().toISOString(), openingCash: Number(registerCashInput), expectedCash: Number(registerCashInput), offline: true };
         setRegisterSession(localSession); await setCachedRegister(localSession); setRegisterMessage('Register opened on this device. Sales will sync when online.'); setRegisterLoading(false); return;
       }
-      const response = await apiFetch('/api/store/register-session/open', { method: 'POST', headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ openingCash: Number(registerCashInput) }) });
+      const response = await apiFetch('/api/store/register-session/open', { method: 'POST', headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ openingCash: Number(registerCashInput), clientSessionId }) });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.error || 'Could not open the register.');
-      setRegisterSession(result.session); await setCachedRegister({ ...result.session, offline: false }); setRegisterCashInput(String(result.session.expectedCash)); setRegisterMessage('Register opened and ready for sales.');
+      setRegisterSession(result.session); await setCachedRegister({ ...result.session, offline: false }); setRegisterCashInput(String(result.session.expectedCash)); setPendingRegisterId(null); setRegisterMessage('Register opened and ready for sales.');
     } catch (reason) { setRegisterMessage(reason instanceof Error ? reason.message : 'Could not open the register.'); }
     finally { setRegisterLoading(false); }
   };
@@ -312,17 +364,29 @@ export function PosApp() {
     event.preventDefault(); if (!registerSession) return;
     setRegisterLoading(true); setRegisterMessage('');
     try {
-      if (offlineMode || registerSession.offline || !navigator.onLine) {
-        if (registerSession.offline) { setClosedRegisterSummary({ expectedCash: registerSession.expectedCash, closingCash: Number(registerCashInput), cashVariance: Number(registerCashInput) - registerSession.expectedCash }); setRegisterSession(null); await setCachedRegister(null); setRegisterMessage('Offline register closed. Reconcile the drawer when the connection returns.'); }
+      if (offlineMode || registerSession.offline || !isOnline) {
+        if (registerSession.offline) { const closingCash=Number(registerCashInput);setClosedRegisterSummary({ expectedCash: registerSession.expectedCash, closingCash, cashVariance: closingCash - registerSession.expectedCash }); setRegisterSession(null); await setCachedRegister({...registerSession,offline:true,closedOffline:true,closingCash}); setRegisterMessage('Offline register close saved. It will reconcile after all queued sales sync.'); }
         else setRegisterMessage('Connect to the internet to close the shared register.');
         setRegisterLoading(false); return;
       }
       const response = await apiFetch(`/api/store/register-session/${encodeURIComponent(registerSession.id)}/close`, { method: 'POST', headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ closingCash: Number(registerCashInput) }) });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.error || 'Could not close the register.');
-      setClosedRegisterSummary(result.session); setRegisterSession(null); await setCachedRegister(null); setRegisterCashInput('0'); setRegisterMessage('Register closed.');
+      setClosedRegisterSummary(result.session); setRegisterSession(null); await setCachedRegister(null); setPendingRegisterId(null); setRegisterCashInput('0'); setRegisterMessage('Register closed.');
     } catch (reason) { setRegisterMessage(reason instanceof Error ? reason.message : 'Could not close the register.'); }
     finally { setRegisterLoading(false); }
+  };
+
+  const handleProductSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || !posSettings.barcodeEnabled) return;
+    const scanned = query.trim().toLocaleUpperCase();
+    const match = products.find(product => product.barcode?.trim().toLocaleUpperCase() === scanned);
+    if (!match) return;
+    event.preventDefault();
+    if (match.stock < 1) { setMessage(`${match.name} is out of stock.`); return; }
+    if (match.sizes?.length || match.colors?.length) { setSelectedCategory('all'); setMessage(`${match.name} found. Confirm its size or color, then add it to the sale.`); return; }
+    addToSale(match);
+    setQuery('');
   };
 
   if (!profile) return <main className="signin"><form onSubmit={async event => {
@@ -330,7 +394,10 @@ export function PosApp() {
     if (offlineLogin) {
       setMessage('Checking offline PIN…');
       const cached = await verifyOfflinePin(email.trim(), pin);
-      if (!cached) return setMessage('That email and offline PIN do not match a saved staff profile on this device.');
+      if (!cached) {
+        const lockoutSeconds=await getOfflinePinLockoutSeconds(email);
+        return setMessage(lockoutSeconds?`Too many incorrect attempts. Try again in ${Math.ceil(lockoutSeconds/60)} minute(s).`:'That email and offline PIN do not match a saved staff profile on this device.');
+      }
       setProfile(cached); setOfflineMode(true); setMessage(''); return;
     }
     const supabase = await getSupabaseClient();
@@ -354,15 +421,18 @@ export function PosApp() {
   const ownerWorkspace = workspace === 'owner' && profile.role === 'owner';
   const currentWorkspace = adminWorkspace ? 'System Admin' : ownerWorkspace ? 'Owner Operations' : 'Store POS';
   return <main className="pos">
-    <header className="pos-topbar"><div className="pos-brand"><span className="pos-brand-mark">A</span><div><p>MODEST &amp; STYLISH BY OHEMAABA</p><h1>{currentWorkspace}</h1></div></div><div className="pos-header-actions"><button type="button" className={`register-label ${registerSession ? 'open' : 'closed'}`} onClick={() => { setRegisterDialog(true); setRegisterMessage(''); }}><Store size={15} /> Main register <span>{registerLoading ? 'Checking…' : registerSession ? 'Open' : 'Closed'}</span></button>{!offlineMode && ['admin', 'owner'].includes(profile.role) && <button className="workspace-switch" onClick={() => setWorkspace(adminWorkspace || ownerWorkspace ? 'pos' : profile.role === 'admin' ? 'admin' : 'owner')}>{adminWorkspace || ownerWorkspace ? 'Back to POS' : profile.role === 'admin' ? 'System Admin' : 'Owner Operations'}</button>}</div></header>
-    {(adminWorkspace || ownerWorkspace) ? <Suspense fallback={<p className="sysadmin-muted">Loading operations…</p>}><SystemAdminDashboard token={sessionStorage.getItem('aura_staff_token') || ''} role={adminWorkspace ? 'admin' : 'owner'} /></Suspense> : <div className="pos-body">
+    <header className="pos-topbar"><div className="pos-brand"><span className="pos-brand-mark">A</span><div><p>MODEST &amp; STYLISH BY OHEMAABA</p><h1>{currentWorkspace}</h1></div></div><div className="pos-header-actions">{posSettings.cashRegisterEnabled && <button type="button" className={`register-label ${registerSession ? 'open' : 'closed'}`} onClick={() => { setRegisterDialog(true); setRegisterMessage(''); }}><Store size={15} /> Main register <span>{registerLoading ? 'Checking…' : registerSession ? 'Open' : 'Closed'}</span></button>}{!offlineMode && ['admin', 'owner'].includes(profile.role) && <button className="workspace-switch" onClick={() => setWorkspace(adminWorkspace || ownerWorkspace ? 'pos' : profile.role === 'admin' ? 'admin' : 'owner')}>{adminWorkspace || ownerWorkspace ? 'Back to POS' : profile.role === 'admin' ? 'System Admin' : 'Owner Operations'}</button>}</div></header>
+    {(adminWorkspace || ownerWorkspace) ? <Suspense fallback={<p className="sysadmin-muted">Loading operations…</p>}><SystemAdminDashboard token={sessionStorage.getItem('aura_staff_token') || ''} role={adminWorkspace ? 'admin' : 'owner'} onSettingsChange={updatePosSettings} /></Suspense> : <div className="pos-body">
       <aside className="pos-sidebar"><div className="sidebar-location"><Store size={17} /><div><strong>Ohemaaba</strong><small>Register 1</small></div></div><p className="sidebar-heading">REGISTER</p><nav className="sidebar-nav" aria-label="Register navigation"><button className={posView === 'sale' ? 'active' : ''} onClick={() => { setPosView('sale'); setMessage(''); }}><LayoutDashboard size={17} /> New sale</button><button className={posView === 'history' ? 'active' : ''} onClick={() => { setPosView('history'); setMessage(''); }}><ReceiptText size={17} /> Sales history</button>{!offlineMode && ['admin', 'owner'].includes(profile.role) && <button onClick={() => setWorkspace(profile.role === 'admin' ? 'admin' : 'owner')}><ShieldCheck size={17} /> {profile.role === 'admin' ? 'System admin' : 'Owner operations'}</button>}</nav><div className="sidebar-bottom">{isDesktopPos() && !offlineMode && <button className="signout-button" onClick={() => { setPin(''); setPinSetup(true); }}>Set offline PIN</button>}{queuedCount > 0 && <small>{queuedCount} offline sale{queuedCount === 1 ? '' : 's'} pending</small>}<div className="staff-identity"><span>{profile.name.slice(0,1).toUpperCase()}</span><div><strong>{profile.name}</strong><small>{offlineMode ? 'offline · sales only' : profile.role}</small></div></div><button className="signout-button" onClick={() => void signOut()}><LogOut size={16} /> Sign out</button></div></aside>
       <div className="pos-workspace">
-      {posView === 'sale' && !registerSession && !registerLoading && <div className="register-closed-banner"><div><strong>Main register is closed</strong><span>Open the register before starting a sale.</span></div><button onClick={() => setRegisterDialog(true)}>Open register</button></div>}
+      {offlineMode && <div className="register-closed-banner offline-status"><div><strong>{isOnline?'Connection restored':'POS is offline'}</strong><span>{queuedCount?`${queuedCount} offline sale${queuedCount===1?' is':'s are'} saved on this device.`:'Sales and register updates are stored on this device.'} {isOnline?'Sign in online to sync and reconcile the register.':''}</span></div>{isOnline&&<button onClick={()=>{setEmail(profile.email);void signOut();setMessage('Offline sales are saved. Sign in online to sync them.');}}>Sign in online to sync</button>}</div>}
+      {!offlineMode&&!isOnline&&<div className="register-closed-banner offline-status"><div><strong>POS is offline</strong><span>Cash sales will queue on this device and sync after you reconnect.</span></div></div>}
+      {!offlineMode&&isOnline&&queuedCount>0&&<div className="register-closed-banner offline-status"><div><strong>{queuedCount} offline sale{queuedCount===1?'':'s'} pending</strong><span>Queued sales are syncing to the shared POS.</span></div><button onClick={()=>setSyncVersion(version=>version+1)}>Sync now</button></div>}
+      {posView === 'sale' && posSettings.cashRegisterEnabled && !registerSession && !registerLoading && <div className="register-closed-banner"><div><strong>Main register is closed</strong><span>Open the register before starting a sale.</span></div><button onClick={() => setRegisterDialog(true)}>Open register</button></div>}
       {posView === 'history' ? <section className="history-panel"><div className="history-heading"><div><p>AURA · REGISTER</p><h2>Sales history</h2><small>Recent in-store transactions</small></div><button className="history-refresh" onClick={() => setHistoryVersion(version => version + 1)}>Refresh</button></div>{message && <p className="sale-message" role="alert">{message}</p>}{historyLoading ? <p className="pos-empty">Loading sales…</p> : saleHistory.length ? <div className="history-list">{saleHistory.map(order => <article className="history-row" key={order.id}><div><strong>{order.id}</strong><small>{order.customerName} · {new Date(order.createdAt).toLocaleString()}</small></div><div><span className={`status status-${order.status}`}>{order.status}</span><small>{order.paymentMethod.replace('_', ' ')}</small></div><strong>{money(order.total)}</strong></article>)}</div> : <p className="pos-empty">No in-store sales have been completed yet.</p>}</section> : <section className="register">
-      <div className="catalog"><div className="catalog-heading"><div><h2>Find products</h2><p>Search or choose a category, then add an item to the sale.</p></div><span>{filtered.length} products</span></div><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search or scan barcode" aria-label="Find a product or scan barcode" /><nav className="product-category-nav" aria-label="Product categories"><button className={selectedCategory === 'all' ? 'active' : ''} onClick={() => setSelectedCategory('all')}>All items</button>{productCategories.map(category => <button key={category} className={selectedCategory === category ? 'active' : ''} onClick={() => setSelectedCategory(category)}>{category.replace(/[-_]/g, ' ').replace(/\b\w/g, char => char.toUpperCase())}</button>)}</nav><div className="products">{filtered.map(product => {
+      <div className="catalog"><div className="catalog-heading"><div><h2>Find products</h2><p>Search or choose a category, then add an item to the sale.</p></div><span>{filtered.length} products</span></div><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={handleProductSearchKeyDown} placeholder={posSettings.barcodeEnabled ? "Search products or scan barcode" : "Search products by name"} aria-label={posSettings.barcodeEnabled ? "Find a product or scan barcode" : "Find a product by name"} /><nav className="product-category-nav" aria-label="Product categories"><button className={selectedCategory === 'all' ? 'active' : ''} onClick={() => setSelectedCategory('all')}>All items</button>{productCategories.map(category => <button key={category} className={selectedCategory === category ? 'active' : ''} onClick={() => setSelectedCategory(category)}>{category.replace(/[-_]/g, ' ').replace(/\b\w/g, char => char.toUpperCase())}</button>)}</nav><div className="products">{filtered.map(product => {
         const selection = variants[product.id] || { size: product.sizes?.[0] || '', color: product.colors?.[0] || '' };
-        return <article key={product.id} className="pos-product"><img src={product.imageUrl} alt={product.name} /><div className="pos-product-copy"><h2>{product.name}</h2><p>{money(product.price)} · {product.stock} in stock</p></div>{(product.sizes?.length > 0 || product.colors?.length > 0) && <div className="variant-pickers">{product.sizes?.length > 0 && <select value={selection.size} aria-label={`Size for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, size: event.target.value } }))}>{product.sizes.map(size => <option key={size}>{size}</option>)}</select>}{product.colors?.length > 0 && <select value={selection.color} aria-label={`Color for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, color: event.target.value } }))}>{product.colors.map(color => <option key={color}>{color}</option>)}</select>}</div>}<button className="add-to-sale" disabled={product.stock < 1 || submitting || !registerSession} onClick={() => addToSale(product)}>{product.stock < 1 ? 'Sold out' : !registerSession ? 'Open register to sell' : 'Add to sale'}</button></article>;
+        return <article key={product.id} className="pos-product"><img src={product.imageUrl} alt={product.name} /><div className="pos-product-copy"><h2>{product.name}</h2><p>{money(product.price)} · {product.stock} in stock</p></div>{(product.sizes?.length > 0 || product.colors?.length > 0) && <div className="variant-pickers">{product.sizes?.length > 0 && <select value={selection.size} aria-label={`Size for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, size: event.target.value } }))}>{product.sizes.map(size => <option key={size}>{size}</option>)}</select>}{product.colors?.length > 0 && <select value={selection.color} aria-label={`Color for ${product.name}`} onChange={event => setVariants(current => ({ ...current, [product.id]: { ...selection, color: event.target.value } }))}>{product.colors.map(color => <option key={color}>{color}</option>)}</select>}</div>}<button className="add-to-sale" disabled={product.stock < 1 || submitting || (posSettings.cashRegisterEnabled && !registerSession)} onClick={() => addToSale(product)}>{product.stock < 1 ? 'Sold out' : posSettings.cashRegisterEnabled && !registerSession ? 'Open register to sell' : 'Add to sale'}</button></article>;
       })}</div>{filtered.length === 0 && <p className="pos-empty">No products match that search.</p>}</div>
       <aside className="sale-panel"><div className="sale-panel-heading"><div><p>IN-STORE CHECKOUT</p><h2>Current sale</h2></div><span>{cart.reduce((sum, line) => sum + line.quantity, 0)} items</span></div>
         {receipt && <div className="sale-receipt" role="status"><strong>Sale complete</strong><span>{receipt.id}</span><b>{money(receipt.total)}</b><button type="button" onClick={() => window.print()}>Print receipt</button></div>}
@@ -371,12 +441,12 @@ export function PosApp() {
         {heldSales.length > 0 && <div className="held-sales"><div className="held-heading"><strong>Held sales</strong><span>{heldSales.length}</span></div>{heldSales.map(held => <div className="held-row" key={held.id}><div><strong>{held.customerName}</strong><small>{held.items.reduce((sum, line) => sum + line.quantity, 0)} items · {new Date(held.createdAt).toLocaleTimeString()}</small></div><div><button type="button" disabled={cart.length > 0} onClick={() => resumeHeldSale(held)}>Resume</button><button type="button" onClick={() => setHeldSales(current => current.filter(item => item.id !== held.id))} aria-label="Discard held sale">×</button></div></div>)}</div>}
         {message && <p className="sale-message" role="alert">{message}</p>}
         <div className="sale-lines">{cart.map(line => <div className="sale-line" key={saleLineKey(line)}><div className="sale-line-info"><strong>{line.product.name}</strong><small>{[line.size, line.color].filter(Boolean).join(' · ') || 'Standard'}</small><b>{money(line.product.price * line.quantity)}</b></div><div className="quantity-control"><button type="button" onClick={() => changeQuantity(line, -1)} aria-label={`Remove one ${line.product.name}`}>−</button><span>{line.quantity}</span><button type="button" disabled={line.quantity >= Math.min(line.product.stock, 50)} onClick={() => changeQuantity(line, 1)} aria-label={`Add one ${line.product.name}`}>+</button></div></div>)}{cart.length === 0 && <p className="pos-empty">No products in this sale yet.</p>}</div>
-        <form className={`checkout-form checkout-${checkoutStep}`} onSubmit={completeSale}>{checkoutStep === 'sale' ? <><div className="sale-step-title"><strong>Customer</strong><span>Optional for a walk-in sale</span></div><label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label><label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} placeholder="Email for receipt" /></label><div className="sale-step-title"><strong>Sale discount</strong><span>Optional</span></div><label>Discount (%)<input type="number" min="0" max="100" step="1" value={discountRate} onChange={event => setDiscountRate(Math.max(0, Math.min(100, Number(event.target.value))))} /></label><div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div></div><div className="checkout-actions"><button type="button" className="hold-sale" disabled={!cart.length || submitting} onClick={holdCurrentSale}>Hold sale</button><button type="button" className="complete-sale" disabled={!cart.length || !registerSession} onClick={() => setCheckoutStep('payment')}>Payment · {money(total)}</button></div></> : <><div className="payment-step-heading"><button type="button" onClick={() => setCheckoutStep('sale')}>← Back to sale</button><div><strong>Payment</strong><span>Amount due {money(total)}</span></div></div><label>Payment method<select value={paymentMethod} onChange={event => { const method = event.target.value as typeof paymentMethod; setPaymentMethod(method); if (method !== 'cash') setAmountReceived(''); }}>{/* Cash records the amount tendered and change. */}<option value="cash">Cash</option><option value="card">Card</option><option value="mobile_money">Mobile Money</option></select></label>{paymentMethod === 'cash' && <><div className="cash-quick-amounts"><button type="button" onClick={() => setAmountReceived(total.toFixed(2))}>Exact</button>{[50, 100, 200].filter(value => value >= total).map(value => <button type="button" key={value} onClick={() => setAmountReceived(String(value))}>GH₵{value}</button>)}</div><label>Cash received<input required type="number" min={total.toFixed(2)} step="0.01" value={amountReceived} onChange={event => setAmountReceived(event.target.value)} placeholder={total.toFixed(2)} /></label></>}<div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div>{paymentMethod === 'cash' && amountReceived && <div><span>Change due</span><strong>{money(changeDue)}</strong></div>}</div><button className="complete-sale" disabled={!cart.length || submitting || !registerSession || (paymentMethod === 'cash' && Number(amountReceived) < total)}>{submitting ? 'Processing sale…' : `Finish sale · ${money(total)}`}</button></>}</form>
+        <form className={`checkout-form checkout-${checkoutStep}`} onSubmit={completeSale}>{checkoutStep === 'sale' ? <><div className="sale-step-title"><strong>Customer</strong><span>Optional for a walk-in sale</span></div><label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label><label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} placeholder="Email for receipt" /></label><div className="sale-step-title"><strong>Sale discount</strong><span>Optional</span></div><label>Discount (%)<input type="number" min="0" max="100" step="1" value={discountRate} onChange={event => setDiscountRate(Math.max(0, Math.min(100, Number(event.target.value))))} /></label><div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div></div><div className="checkout-actions"><button type="button" className="hold-sale" disabled={!cart.length || submitting} onClick={holdCurrentSale}>Hold sale</button><button type="button" className="complete-sale" disabled={!cart.length || (posSettings.cashRegisterEnabled && !registerSession)} onClick={() => setCheckoutStep('payment')}>Payment · {money(total)}</button></div></> : <><div className="payment-step-heading"><button type="button" onClick={() => setCheckoutStep('sale')}>← Back to sale</button><div><strong>Payment</strong><span>Amount due {money(total)}</span></div></div><label>Payment method<select value={paymentMethod} onChange={event => { const method = event.target.value as typeof paymentMethod; setPaymentMethod(method); if (method !== 'cash') setAmountReceived(''); }}>{/* Cash records the amount tendered and change. */}<option value="cash">Cash</option><option value="card">Card</option><option value="mobile_money">Mobile Money</option></select></label>{paymentMethod === 'cash' && <><div className="cash-quick-amounts"><button type="button" onClick={() => setAmountReceived(total.toFixed(2))}>Exact</button>{[50, 100, 200].filter(value => value >= total).map(value => <button type="button" key={value} onClick={() => setAmountReceived(String(value))}>GH₵{value}</button>)}</div><label>Cash received<input required type="number" min={total.toFixed(2)} step="0.01" value={amountReceived} onChange={event => setAmountReceived(event.target.value)} placeholder={total.toFixed(2)} /></label></>}<div className="sale-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Discount ({discountRate}%)</span><strong>−{money(discount)}</strong></div>}<div><span>Tax</span><strong>{money(tax)}</strong></div><div className="sale-total"><span>Total due</span><strong>{money(total)}</strong></div>{paymentMethod === 'cash' && amountReceived && <div><span>Change due</span><strong>{money(changeDue)}</strong></div>}</div><button className="complete-sale" disabled={!cart.length || submitting || (posSettings.cashRegisterEnabled && !registerSession) || (paymentMethod === 'cash' && Number(amountReceived) < total)}>{submitting ? 'Processing sale…' : `Finish sale · ${money(total)}`}</button></>}</form>
       </aside>
     </section>}
       </div>
     </div>}
     {pinSetup && <div className="register-modal-backdrop" onClick={() => setPinSetup(false)}><section className="register-modal" role="dialog" aria-modal="true" aria-labelledby="offline-pin-title" onClick={event => event.stopPropagation()}><div className="register-modal-heading"><div><p>DEVICE SECURITY</p><h2 id="offline-pin-title">Set offline PIN</h2></div><button type="button" aria-label="Close PIN setup" onClick={() => setPinSetup(false)}>×</button></div><p className="register-close-note">Save a six-digit PIN on this computer for outages. The PIN is stored as a salted verifier on this device.</p><form className="register-modal-form" onSubmit={async event => { event.preventDefault(); try { await setOfflinePin(profile, pin); setPinSetup(false); setPin(''); setMessage('Offline PIN saved on this device.'); } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Could not save offline PIN.'); } }}><label>Six-digit PIN<input type="password" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value)} /></label><button className="register-open-button">Save offline PIN</button></form></section></div>}
-    {registerDialog && <div className="register-modal-backdrop" onClick={() => setRegisterDialog(false)}><section className="register-modal" role="dialog" aria-modal="true" aria-labelledby="register-dialog-title" onClick={event => event.stopPropagation()}><div className="register-modal-heading"><div><p>REGISTER CONTROL</p><h2 id="register-dialog-title">Main register</h2></div><button type="button" aria-label="Close register panel" onClick={() => setRegisterDialog(false)}>×</button></div>{registerMessage && <p className={`register-modal-message ${registerSession || closedRegisterSummary ? 'success' : 'error'}`} role="status">{registerMessage}</p>}{registerLoading ? <p className="pos-empty">Checking register status…</p> : registerSession ? <><div className="register-status-card open"><span className="register-status-dot"/><div><strong>Register is open {registerSession.offline ? 'on this device' : ''}</strong><small>Opened {new Date(registerSession.openedAt).toLocaleString()}</small></div></div><div className="register-cash-summary"><div><span>Opening float</span><strong>{money(registerSession.openingCash)}</strong></div><div><span>Expected cash in drawer</span><strong>{money(registerSession.expectedCash)}</strong></div></div>{offlineMode && !registerSession.offline ? <p className="register-close-note">This shared register can take queued offline sales. Close it after reconnecting.</p> : profile.role !== 'owner' && profile.role !== 'admin' && registerSession.openedBy !== profile.id ? <p className="register-close-note">Only the staff member who opened this register or a manager can close it.</p> : <form className="register-modal-form" onSubmit={closeRegister}><label>Cash counted in drawer<input type="number" min="0" step="0.01" required value={registerCashInput} onChange={event => setRegisterCashInput(event.target.value)} /></label>{cart.length > 0 && <p className="register-close-note">Complete or hold the current sale before closing the register.</p>}<button className="register-close-button" disabled={registerLoading || cart.length > 0}>Close register</button></form>}</> : <><div className="register-status-card closed"><span className="register-status-dot"/><div><strong>Register is closed</strong><small>Open it to begin accepting in-store sales.</small></div></div>{closedRegisterSummary && <div className="register-cash-summary"><div><span>Expected cash</span><strong>{money(closedRegisterSummary.expectedCash)}</strong></div><div><span>Cash counted</span><strong>{money(closedRegisterSummary.closingCash)}</strong></div><div><span>Difference</span><strong>{money(closedRegisterSummary.cashVariance)}</strong></div></div>}<form className="register-modal-form" onSubmit={openRegister}><label>Opening cash float<input type="number" min="0" step="0.01" required value={registerCashInput} onChange={event => setRegisterCashInput(event.target.value)} /></label><button className="register-open-button" disabled={registerLoading}>Open register</button></form></>}</section></div>}
+    {posSettings.cashRegisterEnabled && registerDialog && <div className="register-modal-backdrop" onClick={() => setRegisterDialog(false)}><section className="register-modal" role="dialog" aria-modal="true" aria-labelledby="register-dialog-title" onClick={event => event.stopPropagation()}><div className="register-modal-heading"><div><p>REGISTER CONTROL</p><h2 id="register-dialog-title">Main register</h2></div><button type="button" aria-label="Close register panel" onClick={() => setRegisterDialog(false)}>×</button></div>{registerMessage && <p className={`register-modal-message ${registerSession || closedRegisterSummary ? 'success' : 'error'}`} role="status">{registerMessage}</p>}{registerLoading ? <p className="pos-empty">Checking register status…</p> : registerSession ? <><div className="register-status-card open"><span className="register-status-dot"/><div><strong>Register is open {registerSession.offline ? 'on this device' : ''}</strong><small>Opened {new Date(registerSession.openedAt).toLocaleString()}</small></div></div><div className="register-cash-summary"><div><span>Opening float</span><strong>{money(registerSession.openingCash)}</strong></div><div><span>Expected cash in drawer</span><strong>{money(registerSession.expectedCash)}</strong></div></div>{offlineMode && !registerSession.offline ? <p className="register-close-note">This shared register can take queued offline sales. Close it after reconnecting.</p> : profile.role !== 'owner' && profile.role !== 'admin' && registerSession.openedBy !== profile.id ? <p className="register-close-note">Only the staff member who opened this register or a manager can close it.</p> : <form className="register-modal-form" onSubmit={closeRegister}><label>Cash counted in drawer<input type="number" min="0" step="0.01" required value={registerCashInput} onChange={event => setRegisterCashInput(event.target.value)} /></label>{cart.length > 0 && <p className="register-close-note">Complete or hold the current sale before closing the register.</p>}<button className="register-close-button" disabled={registerLoading || cart.length > 0}>Close register</button></form>}</> : <><div className="register-status-card closed"><span className="register-status-dot"/><div><strong>Register is closed</strong><small>Open it to begin accepting in-store sales.</small></div></div>{closedRegisterSummary && <div className="register-cash-summary"><div><span>Expected cash</span><strong>{money(closedRegisterSummary.expectedCash)}</strong></div><div><span>Cash counted</span><strong>{money(closedRegisterSummary.closingCash)}</strong></div><div><span>Difference</span><strong>{money(closedRegisterSummary.cashVariance)}</strong></div></div>}<form className="register-modal-form" onSubmit={openRegister}><label>Opening cash float<input type="number" min="0" step="0.01" required value={registerCashInput} onChange={event => setRegisterCashInput(event.target.value)} /></label><button className="register-open-button" disabled={registerLoading}>Open register</button></form></>}</section></div>}
   </main>;
 }

@@ -16,6 +16,9 @@ export type CachedRegister = {
   openingCash: number;
   expectedCash: number;
   offline: boolean;
+  clientSessionId?: string;
+  closedOffline?: boolean;
+  closingCash?: number;
 };
 
 type OfflineIdentity = Pick<SessionProfile, 'id' | 'name' | 'email' | 'role'> & { salt: string; verifier: string };
@@ -28,10 +31,6 @@ async function getDatabase() {
   if (!database) database = (async () => {
     const { default: Database } = await import('@tauri-apps/plugin-sql');
     const db = await Database.load('sqlite:aura-pos.db');
-    await db.execute('CREATE TABLE IF NOT EXISTS catalog_cache (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
-    await db.execute('CREATE TABLE IF NOT EXISTS offline_staff (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL, salt TEXT NOT NULL, verifier TEXT NOT NULL, updated_at TEXT NOT NULL)');
-    await db.execute('CREATE TABLE IF NOT EXISTS offline_sales (client_sale_id TEXT PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'queued\', error TEXT, created_at TEXT NOT NULL)');
-    await db.execute('CREATE TABLE IF NOT EXISTS device_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     await db.execute("UPDATE offline_sales SET status='queued' WHERE status='syncing'");
     return db;
   })();
@@ -95,14 +94,33 @@ export async function hasOfflinePin(email: string) {
 export async function verifyOfflinePin(email: string, pin: string): Promise<SessionProfile | null> {
   const normalized = email.trim().toLowerCase();
   const db = await getDatabase();
+  const now = Date.now();
+  let attempts = db ? (await db.select('SELECT failed_attempts,locked_until FROM offline_pin_attempts WHERE email=$1 LIMIT 1', [normalized]) as { failed_attempts:number; locked_until:number|null }[])[0] : readLocal<{ failed_attempts:number; locked_until:number|null }|null>(`pin_attempts_${normalized}`, null);
+  if (attempts?.locked_until && attempts.locked_until > now) return null;
+  if (attempts?.locked_until && attempts.locked_until <= now) attempts = null;
   let identity: OfflineIdentity | null;
   if (!db) identity = readLocal<OfflineIdentity | null>(`staff_${normalized}`, null);
   else {
     const rows = await db.select('SELECT id,email,name,role,salt,verifier FROM offline_staff WHERE email=$1 LIMIT 1', [normalized]) as OfflineIdentity[];
     identity = rows[0] || null;
   }
-  if (!identity || !constantTimeEqual(await hashPin(identity.salt, pin), identity.verifier)) return null;
+  if (!identity || !constantTimeEqual(await hashPin(identity.salt, pin), identity.verifier)) {
+    const failedAttempts=(attempts?.failed_attempts||0)+1;
+    const lockedUntil=failedAttempts>=5?now+5*60*1000:null;
+    if(db) await db.execute('INSERT INTO offline_pin_attempts(email,failed_attempts,locked_until) VALUES($1,$2,$3) ON CONFLICT(email) DO UPDATE SET failed_attempts=excluded.failed_attempts,locked_until=excluded.locked_until',[normalized,lockedUntil?0:failedAttempts,lockedUntil]);
+    else writeLocal(`pin_attempts_${normalized}`,{failed_attempts:lockedUntil?0:failedAttempts,locked_until:lockedUntil});
+    return null;
+  }
+  if(db) await db.execute('DELETE FROM offline_pin_attempts WHERE email=$1',[normalized]);
+  else localStorage.removeItem(localKey(`pin_attempts_${normalized}`));
   return { id: identity.id, email: identity.email, name: identity.name, role: identity.role };
+}
+
+export async function getOfflinePinLockoutSeconds(email: string) {
+  const normalized=email.trim().toLowerCase();
+  const db=await getDatabase();
+  const state=db?(await db.select('SELECT locked_until FROM offline_pin_attempts WHERE email=$1 LIMIT 1',[normalized]) as {locked_until:number|null}[])[0]:readLocal<{locked_until:number|null}|null>(`pin_attempts_${normalized}`,null);
+  return state?.locked_until&&state.locked_until>Date.now()?Math.ceil((state.locked_until-Date.now())/1000):0;
 }
 
 export async function queueSale(sale: OfflineSale) {

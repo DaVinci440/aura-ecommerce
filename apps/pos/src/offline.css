@@ -1,0 +1,12 @@
+.register-closed-banner.offline-status {
+  background: #eff6ff;
+  border-color: #bfd4ff;
+}
+
+.offline-status strong {
+  color: #1d3b73;
+}
+
+.offline-status span {
+  color: #475467;
+}
