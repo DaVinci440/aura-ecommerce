@@ -2,7 +2,7 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { LayoutDashboard, LogOut, ReceiptText, ShieldCheck, Store } from 'lucide-react';
 import type { CatalogProduct, PosFeatureSettings, SessionProfile } from '../../../packages/contracts/src/index';
 import './offline.css';
-import { apiFetch } from './api';
+import { apiBaseUrl, apiFetch } from './api';
 import { cacheProducts, createClientSaleId, getCachedProducts, getCachedRegister, getOfflinePinLockoutSeconds, hasOfflinePin, isDesktopPos, listQueuedSales, queueSale, removeQueuedSale, setCachedRegister, setOfflinePin, updateQueuedSale, verifyOfflinePin, type OfflineSale } from './offline-store';
 
 const SystemAdminDashboard = React.lazy(() => import('./system-admin-dashboard').then(module => ({ default: module.SystemAdminDashboard })));
@@ -37,6 +37,21 @@ async function getSupabaseClient() {
   const { createClient } = await import('@supabase/supabase-js');
   supabaseClient = createClient(supabaseUrl, supabaseKey);
   return supabaseClient;
+}
+
+async function fetchPosFeatureSettings(token: string): Promise<PosFeatureSettings> {
+  let response: Response;
+  try {
+    response = await apiFetch('/api/store/pos-settings', { headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    const target = apiBaseUrl || 'the configured POS API';
+    throw new Error(`Could not reach ${target}. In local desktop mode, start the Aura API with npm run dev:api. For a deployed desktop app, build it with the public API URL.`);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.settings?.barcodeEnabled !== 'boolean' || typeof data?.settings?.cashRegisterEnabled !== 'boolean') {
+    throw new Error(data?.error || 'Could not load the store POS settings. Restart or update the Aura API, then try again.');
+  }
+  return data.settings;
 }
 
 export function PosApp() {
@@ -98,14 +113,15 @@ export function PosApp() {
     const token = sessionStorage.getItem('aura_staff_token');
     if (!token) return;
     apiFetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then(response => response.ok ? response.json() : Promise.reject())
-      .then(data => {
+      .then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || 'Your staff session could not be verified by the Aura API.'); return data; })
+      .then(async data => {
         if (data.requiresMfa) throw new Error('Complete multi-factor authentication in the existing staff portal, then sign in here again.');
         if (!['admin', 'owner', 'sales'].includes(data.user?.role)) throw new Error('Staff access required');
+        updatePosSettings(await fetchPosFeatureSettings(token));
         setProfile(data.user);
       })
-      .catch(async () => {
-        setMessage('You are offline. Use your saved offline PIN to sign in.');
+      .catch(reason => {
+        setMessage(reason instanceof Error ? reason.message : 'Online sign-in could not be restored. Use your saved offline PIN if the POS is disconnected.');
       });
   }, []);
 
@@ -118,8 +134,8 @@ export function PosApp() {
 
   useEffect(() => {
     if (!profile || offlineMode || !isOnline) return;
-    apiFetch('/api/store/pos-settings', { headers: { Authorization: `Bearer ${sessionStorage.getItem('aura_staff_token') || ''}` } })
-      .then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || 'POS settings are unavailable'); updatePosSettings(data.settings); })
+    fetchPosFeatureSettings(sessionStorage.getItem('aura_staff_token') || '')
+      .then(updatePosSettings)
       .catch(reason => setMessage(reason instanceof Error ? reason.message : 'POS settings are unavailable.'));
   }, [profile, offlineMode, isOnline]);
 
@@ -403,18 +419,29 @@ export function PosApp() {
     const supabase = await getSupabaseClient();
     if (!supabase) return setMessage('Staff sign-in is not configured. Check the Supabase browser environment variables.');
     setMessage('Signing in…');
-    const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
-    if (error || !data.session) return setMessage(error?.message || 'Could not start a staff session.');
-    sessionStorage.setItem('aura_staff_token', data.session.access_token);
-    const response = await apiFetch('/api/auth/me', { headers: { Authorization: `Bearer ${data.session.access_token}` } });
-    const result = await response.json();
-    if (!response.ok || result.requiresMfa || !['admin', 'owner', 'sales'].includes(result.user?.role)) {
-      await supabase.auth.signOut();
-      sessionStorage.removeItem('aura_staff_token');
-      return setMessage(result.requiresMfa ? 'Complete multi-factor authentication in the existing staff portal, then sign in here again.' : 'This account does not have active staff access.');
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+      if (error || !data.session) return setMessage(error?.message || 'Could not start a staff session.');
+      const token = data.session.access_token;
+      sessionStorage.setItem('aura_staff_token', token);
+      let response: Response;
+      try { response = await apiFetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } }); }
+      catch { await supabase.auth.signOut(); sessionStorage.removeItem('aura_staff_token'); return setMessage(`Signed in with Supabase, but could not reach ${apiBaseUrl || 'the configured POS API'}. Start the Aura API with npm run dev:api or rebuild with its public URL.`); }
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.requiresMfa || !['admin', 'owner', 'sales'].includes(result?.user?.role)) {
+        await supabase.auth.signOut();
+        sessionStorage.removeItem('aura_staff_token');
+        return setMessage(result?.requiresMfa ? 'Complete multi-factor authentication in the existing staff portal, then sign in here again.' : result?.error || 'This account does not have active staff access.');
+      }
+      let remoteSettings: PosFeatureSettings;
+      try { remoteSettings = await fetchPosFeatureSettings(token); }
+      catch (reason) { await supabase.auth.signOut(); sessionStorage.removeItem('aura_staff_token'); return setMessage(reason instanceof Error ? reason.message : 'Could not load store POS settings.'); }
+      updatePosSettings(remoteSettings);
+      sessionStorage.setItem('aura_staff_email', result.user.email);
+      setProfile(result.user);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Could not complete staff sign-in. Check the connection and try again.');
     }
-    sessionStorage.setItem('aura_staff_email', result.user.email);
-    setProfile(result.user);
   }}>{offlineLogin ? <><p>AURA · OFFLINE REGISTER</p><h1>Offline sign in</h1><label>Staff email<input type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Six-digit PIN<input type="password" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value)} /></label><button>Sign in offline</button><button type="button" className="workspace-switch" onClick={() => { setOfflineLogin(false); setMessage(''); }}>Back to online sign in</button></> : <><p>AURA · STAFF OPERATIONS</p><h1>Staff sign in</h1><label>Email<input type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label><button>Continue</button>{isDesktopPos() && <button type="button" className="workspace-switch" onClick={async () => { setOfflineLogin(true); setMessage(await hasOfflinePin(email) ? '' : 'Offline sign in requires this staff profile to be saved online first by setting an offline PIN.'); }}>Use offline PIN</button>}</>}{message && <small>{message}</small>}</form></main>;
 
   const adminWorkspace = workspace === 'admin' && profile.role === 'admin';

@@ -99,18 +99,26 @@ export function SystemAdminDashboard({ token, role = 'admin', onSettingsChange }
     {!loading && section === 'approvals' && <Approvals role={role} accounts={accounts} approve={approve} reject={reject} api={api} mutate={mutate} />}
     {!loading && section === 'activity' && <ActivityLog role={role} items={activities} />}
     {!loading && section === 'settings' && <PosSettingsPanel settings={posSettings} save={async next => {
-      await mutate(async () => { const data = await api('/api/store/pos-settings', { method: 'PUT', body: JSON.stringify(next) }); setPosSettings(data.settings); onSettingsChange?.(data.settings); }, 'POS feature settings saved.');
+      setNotice(''); setError('');
+      try {
+        const data = await api('/api/store/pos-settings', { method: 'PUT', body: JSON.stringify(next) });
+        setPosSettings(data.settings); onSettingsChange?.(data.settings); setNotice('POS feature settings saved.'); await reload();
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'POS settings could not be saved.');
+        throw reason;
+      }
     }} />}
   </section>;
 }
 
 function PosSettingsPanel({ settings, save }: { settings: PosFeatureSettings; save: (settings: PosFeatureSettings) => Promise<void> }) {
   const [draft, setDraft] = useState(settings);
+  const [saving, setSaving] = useState(false);
   useEffect(() => setDraft(settings), [settings]);
   return <div className="sysadmin-panel pos-feature-settings"><div className="panel-heading"><div><h3>Optional POS features</h3><p>Choose which tools this store uses. Changes apply to staff registers after they refresh.</p></div></div>
-    <label className="pos-feature-option"><span><strong>Cash register tracking</strong><small>Require staff to open a register before sales and track opening float, expected cash, and close count.</small></span><input type="checkbox" checked={draft.cashRegisterEnabled} onChange={event => setDraft(current => ({ ...current, cashRegisterEnabled: event.target.checked }))} /></label>
+    <label className="pos-feature-option"><span><strong>Cash register tracking</strong><small>Require staff to open a register before sales and track opening float, expected cash, and close count. Close the active register first to record its final cash count.</small></span><input type="checkbox" checked={draft.cashRegisterEnabled} onChange={event => setDraft(current => ({ ...current, cashRegisterEnabled: event.target.checked }))} /></label>
     <label className="pos-feature-option"><span><strong>Barcode lookup</strong><small>Allow a barcode scanner to type into product search. Product barcodes are optional in inventory.</small></span><input type="checkbox" checked={draft.barcodeEnabled} onChange={event => setDraft(current => ({ ...current, barcodeEnabled: event.target.checked }))} /></label>
-    <button className="sysadmin-button" disabled={draft.barcodeEnabled === settings.barcodeEnabled && draft.cashRegisterEnabled === settings.cashRegisterEnabled} onClick={() => void save(draft)}>Save POS settings</button>
+    <button className="sysadmin-button" disabled={saving || (draft.barcodeEnabled === settings.barcodeEnabled && draft.cashRegisterEnabled === settings.cashRegisterEnabled)} onClick={async () => { setSaving(true); try { await save(draft); } catch { setDraft(settings); } finally { setSaving(false); } }}>{saving ? 'Saving…' : 'Save POS settings'}</button>
   </div>;
 }
 
