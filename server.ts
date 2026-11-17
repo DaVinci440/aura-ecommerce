@@ -268,11 +268,17 @@ ${serializedContext}`;
   if (process.env.NODE_ENV !== "production") {
     const websiteVite = await createViteServer({
       configFile: path.join(process.cwd(), 'website', 'vite.config.ts'),
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { port: 24678 },
+      },
       appType: 'spa',
     });
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { port: 24679 },
+      },
       appType: "spa",
     });
     // The customer site owns /shop; mount it before the staff dashboard's SPA fallback.
