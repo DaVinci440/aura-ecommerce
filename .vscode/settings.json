@@ -10,5 +10,6 @@
     "unenrollment",
     "wishlisted"
   ],
-  "python.terminal.useEnvFile": true
+  "python.terminal.useEnvFile": true,
+  "robotcode.disableExtension": true
 }
