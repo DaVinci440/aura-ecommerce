@@ -71,6 +71,17 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+      - name: Verify macOS updater artifacts
+        if: matrix.name == 'macos'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=(apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz)
+          signatures=(apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig)
+          test "${#archives[@]}" -eq 1
+          test "${#signatures[@]}" -eq 1
+          test -f "${archives[0]}.sig"
+          ls -l "${archives[@]}" "${signatures[@]}"
       - name: Upload Windows desktop bundles
         if: matrix.name == 'windows'
         uses: actions/upload-artifact@v4
@@ -85,8 +96,9 @@ jobs:
           name: aura-pos-macos
           path: |
             apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
-            apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/**
+            apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.tar.gz
+            apps/pos/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.tar.gz.sig
           if-no-files-found: error
 
   publish:
