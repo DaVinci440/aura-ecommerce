@@ -95,7 +95,7 @@ export function corsForTrustedOrigins(req: Request, res: Response, next: NextFun
   const allowed = new Set<string>(['tauri://localhost', 'http://tauri.localhost']);
   try { if (process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) allowed.add(new URL(process.env.APP_URL).origin); } catch { /* checked at production startup */ }
   if (process.env.NODE_ENV !== 'production') {
-    for (const port of [3000, 3001, 5173, 5174, 5181]) { allowed.add(`http://localhost:${port}`); allowed.add(`http://127.0.0.1:${port}`); }
+    for (const port of [3000, 3001, 5173, 5174, 5180, 5181]) { allowed.add(`http://localhost:${port}`); allowed.add(`http://127.0.0.1:${port}`); }
   }
   if (!allowed.has(parsed.origin) && !trustedDesktopUrl(parsed)) return res.status(403).json({ error: 'Request origin is not allowed' });
   res.setHeader('Access-Control-Allow-Origin', origin);

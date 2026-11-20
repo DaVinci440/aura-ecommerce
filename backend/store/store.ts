@@ -6,7 +6,7 @@ import { imageUploadRateLimit, orderRateLimit } from '../security';
 import { priceToCents, signOfflinePrice, verifyOfflinePrice } from './price-snapshot';
 
 export const storeRouter = express.Router();
-const paystackSecret = () => process.env.PAYSTACK_SECRET_KEY;
+const paystackSecret = () => { const key = process.env.PAYSTACK_SECRET_KEY; return key && /^sk_(test|live)_[A-Za-z0-9]+$/.test(key) ? key : undefined; };
 const offlinePriceSigningKey = () => process.env.POS_OFFLINE_PRICE_SIGNING_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const paystackRequest = async (path: string, init?: RequestInit) => {
   const secret = paystackSecret();
