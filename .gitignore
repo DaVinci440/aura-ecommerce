@@ -8,3 +8,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Private Tauri updater signing key (never commit)
+apps/pos/src-tauri/updater.key
+apps/pos/src-tauri/updater.key.pub

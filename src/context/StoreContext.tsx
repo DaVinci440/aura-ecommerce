@@ -796,7 +796,7 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
       body: JSON.stringify({
         channel: "online", customerName: details.shippingAddress.fullName, customerEmail: currentUser?.email || "guest@example.com",
         items: cart.map(item => ({ productId: item.productId, size: item.size, color: item.color, quantity: item.quantity })),
-        shipping, taxRate: 0.08, discount: 0, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, shippingAddress: details.shippingAddress
+        shipping, taxRate: 0.20, discount: 0, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, shippingAddress: details.shippingAddress
       })
     });
     if (!response.ok) throw new Error((await response.json()).error || "Could not complete order");
@@ -821,7 +821,7 @@ export const StoreProvider: React.FC<StoreProviderProps> = ({ children }) => {
   const createPOSOrder = useCallback(async (details: { customerName: string; customerEmail: string; paymentMethod: PaymentMethod; paymentDetails?: Order["paymentDetails"]; items: CartItem[] }): Promise<Order> => {
     const response = await fetch("/api/store/orders", {
       method: "POST", headers: apiHeaders(),
-      body: JSON.stringify({ channel: "pos", customerName: details.customerName, customerEmail: details.customerEmail, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, items: details.items.map(i => ({ productId: i.productId, size: i.size, color: i.color, quantity: i.quantity })), shipping: 0, taxRate: 0.08, discount: 0, shippingAddress: {} })
+      body: JSON.stringify({ channel: "pos", customerName: details.customerName, customerEmail: details.customerEmail, paymentMethod: details.paymentMethod, paymentDetails: details.paymentDetails, items: details.items.map(i => ({ productId: i.productId, size: i.size, color: i.color, quantity: i.quantity })), shipping: 0, taxRate: 0.20, discount: 0, shippingAddress: {} })
     });
     if (!response.ok) throw new Error((await response.json()).error || "Could not complete POS sale");
     const data = await response.json();

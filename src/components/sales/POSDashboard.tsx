@@ -18,8 +18,11 @@ export const POSDashboard: React.FC = () => {
 
   const filtered = useMemo(() => products.filter((p: Product) => `${p.id} ${p.name} ${p.category} ${(p.tags||[]).join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())), [products, query]);
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const tax = Number((subtotal * 0.08).toFixed(2));
-  const total = Number((subtotal + tax).toFixed(2));
+  const tax = Number((subtotal * 0.20 / 1.20).toFixed(2));
+  const vat = Number((tax * 0.75).toFixed(2));
+  const nhil = Number((tax * 0.125).toFixed(2));
+  const getfund = Number((tax - vat - nhil).toFixed(2));
+  const total = subtotal;
   const received = Number(amountReceived || 0);
   const change = Math.max(0, received - total);
 
@@ -90,7 +93,7 @@ export const POSDashboard: React.FC = () => {
         <div className="p-4 border-t space-y-3"><div className="grid grid-cols-2 gap-2"><input value={customerName} onChange={e=>setCustomerName(e.target.value)} className="border rounded-lg px-3 py-2 text-xs" placeholder="Customer name"/><input value={customerEmail} onChange={e=>setCustomerEmail(e.target.value)} className="border rounded-lg px-3 py-2 text-xs" placeholder="Customer email"/></div>
           <div className="grid grid-cols-3 gap-2">{(['cash','mobile_money','card'] as PaymentMethod[]).map(m=><button key={m} onClick={()=>setPaymentMethod(m)} className={`py-2 rounded-lg border text-[11px] font-semibold ${paymentMethod===m?'bg-indigo-600 text-white border-indigo-600':'bg-white text-slate-600'}`}>{m==='cash'?<Wallet className="w-4 h-4 mx-auto mb-1"/>:m==='card'?<CreditCard className="w-4 h-4 mx-auto mb-1"/>:<Smartphone className="w-4 h-4 mx-auto mb-1"/>}{m.replace('_',' ')}</button>)}</div>
           {paymentMethod==='cash'&&<div><label className="text-[10px] text-slate-500">Cash received</label><input type="number" min="0" value={amountReceived} onChange={e=>setAmountReceived(e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="0.00"/></div>}
-          <div className="bg-slate-50 rounded-xl p-3 space-y-1 text-xs"><div className="flex justify-between"><span>Subtotal</span><b>{formatPrice(subtotal)}</b></div><div className="flex justify-between"><span>Tax</span><b>{formatPrice(tax)}</b></div><div className="flex justify-between text-base pt-2 border-t mt-2"><span>Total</span><b>{formatPrice(total)}</b></div>{paymentMethod==='cash'&&<div className="flex justify-between text-emerald-700"><span>Change</span><b>{formatPrice(change)}</b></div>}</div>
+          <div className="bg-slate-50 rounded-xl p-3 space-y-1 text-xs"><div className="flex justify-between"><span>Subtotal</span><b>{formatPrice(subtotal)}</b></div><div className="flex justify-between"><span>VAT included (15%)</span><b>{formatPrice(vat)}</b></div><div className="flex justify-between"><span>NHIL included (2.5%)</span><b>{formatPrice(nhil)}</b></div><div className="flex justify-between"><span>GETFund included (2.5%)</span><b>{formatPrice(getfund)}</b></div><div className="flex justify-between text-base pt-2 border-t mt-2"><span>Total</span><b>{formatPrice(total)}</b></div>{paymentMethod==='cash'&&<div className="flex justify-between text-emerald-700"><span>Change</span><b>{formatPrice(change)}</b></div>}</div>
           <button disabled={processing||!cart.length} onClick={completeSale} className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-bold">{processing?'Processing...':`Complete ${formatPrice(total)} Sale`}</button>
           {completedId&&<div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-lg p-3"><CheckCircle2 className="w-4 h-4"/> {completedId} completed and inventory synchronized.</div>}
         </div>

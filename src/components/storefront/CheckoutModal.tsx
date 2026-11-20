@@ -44,8 +44,8 @@ export const CheckoutModal: React.FC = () => {
   if (!isCheckoutOpen) return null;
 
   const shippingCost = cartSubtotal >= 150 ? 0 : 15;
-  const tax = Number((cartSubtotal * 0.08).toFixed(2));
-  const total = Number((cartSubtotal + shippingCost + tax).toFixed(2));
+  const tax = Number((cartSubtotal * 0.20 / 1.20).toFixed(2));
+  const total = Number((cartSubtotal + shippingCost).toFixed(2));
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -311,7 +311,7 @@ export const CheckoutModal: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Sales Tax (8%)</span>
+                      <span>VAT + NHIL + GETFund included (20%)</span>
                       <span className="font-mono text-slate-900">{formatPrice(tax)}</span>
                     </div>
                     <div className="flex justify-between text-sm font-bold text-slate-900 pt-2 border-t border-slate-200">

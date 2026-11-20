@@ -37,8 +37,8 @@ export const CartDrawer: React.FC = () => {
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - cartSubtotal);
 
   const shippingCost = cartSubtotal >= freeShippingThreshold || cart.length === 0 ? 0 : 15;
-  const estimatedTax = Number((cartSubtotal * 0.08).toFixed(2));
-  const grandTotal = Math.max(0, Number((cartSubtotal - discountApplied + shippingCost + estimatedTax).toFixed(2)));
+  const estimatedTax = Number((Math.max(0, cartSubtotal - discountApplied) * 0.20 / 1.20).toFixed(2));
+  const grandTotal = Math.max(0, Number((cartSubtotal - discountApplied + shippingCost).toFixed(2)));
 
   const handleApplyPromo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,7 +209,7 @@ export const CartDrawer: React.FC = () => {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Estimated Tax (8%)</span>
+                  <span>VAT + NHIL + GETFund included (20%)</span>
                   <span className="font-mono text-slate-900">{formatPrice(estimatedTax)}</span>
                 </div>
                 <div className="flex justify-between">

@@ -1,5 +1,5 @@
 # cSpell:ignore nsis dtolnay tauri VITE
-name: Build Aura POS desktop installers
+name: Build and publish Aura POS desktop updates
 
 on:
   workflow_dispatch:
@@ -12,6 +12,14 @@ on:
         description: Supabase publishable key for the Aura project
         required: true
         type: string
+      publish_release:
+        description: Publish this build as the latest in-app update
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -36,16 +44,76 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm install --no-package-lock
-      - run: npm run tauri -- build --bundles ${{ matrix.bundle }}
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Add Apple Silicon target
+        if: matrix.name == 'macos'
+        run: rustup target add aarch64-apple-darwin
+      - name: Build signed desktop installers
+        if: matrix.name == 'windows'
+        run: npm run tauri -- build --bundles ${{ matrix.bundle }}
         working-directory: apps/pos
         env:
           VITE_API_BASE_URL: ${{ inputs.api_base_url }}
           VITE_SUPABASE_URL: 'https://jqlcifsvvfmfsmdiwwsf.supabase.co'
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key }}
-      - uses: actions/upload-artifact@v4
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Build signed macOS installer
+        if: matrix.name == 'macos'
+        run: npm run tauri -- build --bundles ${{ matrix.bundle }} --target aarch64-apple-darwin
+        working-directory: apps/pos
+        env:
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_SUPABASE_URL: 'https://jqlcifsvvfmfsmdiwwsf.supabase.co'
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Upload Windows desktop bundles
+        if: matrix.name == 'windows'
+        uses: actions/upload-artifact@v4
         with:
-          name: aura-pos-${{ matrix.name }}
+          name: aura-pos-windows
           path: apps/pos/src-tauri/target/release/bundle/**
           if-no-files-found: error
+      - name: Upload macOS desktop bundles
+        if: matrix.name == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-pos-macos
+          path: apps/pos/src-tauri/target/aarch64-apple-darwin/release/bundle/**
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish_release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aura-pos-*
+          path: release-assets
+          merge-multiple: false
+      - name: Create signed update manifest
+        id: manifest
+        run: node scripts/create-pos-update-manifest.mjs release-assets
+      - name: Publish GitHub release and update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.manifest.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Aura POS $RELEASE_VERSION" --notes "Signed Aura POS desktop update."
+          fi
+          mapfile -t assets < <(find release-assets -type f \( -name '*.exe' -o -name '*.exe.sig' -o -name '*.msi' -o -name '*.msi.sig' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \))
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          gh release upload "$RELEASE_TAG" release-assets/latest.json --clobber
