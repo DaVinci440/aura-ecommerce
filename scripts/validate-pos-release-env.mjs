@@ -19,6 +19,25 @@ if (parsedApiUrl.username || parsedApiUrl.password || parsedApiUrl.search || par
   fail('the API URL must be an origin or path without credentials, query parameters, or fragments.');
 }
 
+const apiBaseUrl = apiUrl.replace(/\/+$/, '');
+const healthUrl = `${apiBaseUrl}/api/health`;
+let healthResponse;
+try {
+  healthResponse = await fetch(healthUrl, { signal: AbortSignal.timeout(10_000) });
+} catch {
+  fail(`could not reach ${healthUrl}; enter the deployed Aura API URL, not the storefront or localhost.`);
+}
+let health;
+try {
+  health = await healthResponse.json();
+} catch {
+  fail(`${healthUrl} did not return the Aura API health response.`);
+}
+if (!healthResponse.ok || health?.status !== 'ok' || health?.service !== 'Modest and Stylish by Ohemaaba API') {
+  fail(`${healthUrl} did not identify itself as the Aura API (HTTP ${healthResponse.status}).`);
+}
+console.log(`Verified deployed Aura API: ${apiBaseUrl}`);
+
 const isPublishableKey = typeof supabaseKey === 'string' && (
   supabaseKey.startsWith('sb_publishable_')
   || (() => {
