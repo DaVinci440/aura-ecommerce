@@ -1,4 +1,5 @@
 ﻿import express, { type RequestHandler } from 'express';
+import { randomUUID } from 'node:crypto';
 import { getSupabaseClient } from '../supabase';
 import { AuthenticatedRequest, requireAuth, requireAnyRole } from '../auth/auth';
 import { imageUploadRateLimit, orderRateLimit } from '../security';
@@ -301,7 +302,8 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
     const clientSaleId=typeof b.clientSaleId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.clientSaleId)?b.clientSaleId:null;
     if(b.channel==='pos'&&clientSaleId){const prior=await sb.from('orders').select('*').eq('channel','pos').contains('payment_details',{client_sale_id:clientSaleId}).maybeSingle();if(prior.error)throw prior.error;if(prior.data){const existingItems=await sb.from('order_items').select('*').eq('order_id',prior.data.id);if(existingItems.error)throw existingItems.error;return res.status(200).json({order:orderFromRows(prior.data,existingItems.data||[])});}}
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>50)return res.status(400).json({error:'Between 1 and 50 order items are required'});
-    if(typeof b.customerName!=='string'||!b.customerName.trim()||b.customerName.trim().length>120||(b.channel==='pos'?(b.customerEmail!=null&&b.customerEmail!==''&&!validEmail(b.customerEmail)):!validEmail(b.customerEmail)))return res.status(400).json({error:b.channel==='pos'?'A customer name and valid optional email are required':'A valid customer name and email are required'});
+    const emailProvided=typeof b.customerEmail==='string'&&b.customerEmail.trim().length>0;
+    if(typeof b.customerName!=='string'||!b.customerName.trim()||b.customerName.trim().length>120||(emailProvided&&!validEmail(b.customerEmail)))return res.status(400).json({error:'A valid customer name and optional email are required'});
     if(b.items.some((item:any)=>!validId(item?.productId)||!Number.isInteger(Number(item?.quantity))||Number(item.quantity)<1||Number(item.quantity)>50||(item.size!=null&&(typeof item.size!=='string'||item.size.length>40))||(item.color!=null&&(typeof item.color!=='string'||item.color.length>80)))) return res.status(400).json({error:'Order contains invalid product selections or quantities'});
     const address=b.shippingAddress||{};
     const addressFields=['fullName','street','city','state','zipCode','country','phone'];
@@ -318,7 +320,7 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
     }
     const discountRate = b.channel === 'pos' ? Number(b.discountRate ?? 0) : 0;
     if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 100) return res.status(400).json({error:'Sale discount must be between 0% and 100%'});
-    const customerEmail = validEmail(b.customerEmail) ? b.customerEmail.trim().toLowerCase() : 'walk-in@pos.local';
+    const customerEmail = validEmail(b.customerEmail) ? b.customerEmail.trim().toLowerCase() : b.channel === 'pos' ? 'walk-in@pos.local' : `guest-${randomUUID()}@example.com`;
     if (b.channel !== 'pos' && (!paystackSecret() || !process.env.APP_URL || process.env.APP_URL === 'MY_APP_URL')) return res.status(503).json({error:'Card and Mobile Money checkout is not configured yet'});
     const products=await sb.from('products').select('id,name,price').in('id',b.items.map((i:any)=>i.productId));
     if(products.error)throw products.error;
@@ -345,7 +347,7 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
     if(b.channel==='pos'&&method!=='cash'&&b.amountReceived!=null)return res.status(400).json({error:'Cash received is only used for cash sales'});
     const changeDue=tenderedAmount==null?0:Number((tenderedAmount-totalDue).toFixed(2));
     const safeAddress=Object.fromEntries(addressFields.filter(key=>typeof address[key]==='string').map(key=>[key,address[key].trim()]));
-    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:customerEmail,p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending',method:b.channel==='pos'?method:undefined,register_session_id:registerSessionId,client_sale_id:b.channel==='pos'?clientSaleId:undefined,price_snapshot_verified:b.channel==='pos'&&snapshotItems.some((item:any)=>item.unitPrice!==undefined),discount_rate:b.channel==='pos'?discountRate:undefined,tendered_amount:tenderedAmount,change_due:b.channel==='pos'?changeDue:undefined},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:discount,p_items:snapshotItems.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null,...(i.unitPrice!==undefined?{unitPrice:i.unitPrice}:{})}))});
+    const r=await sb.rpc('create_store_order',{p_user_id:userId,p_customer_name:b.customerName.trim(),p_customer_email:customerEmail,p_channel:b.channel,p_payment_method:method,p_payment_details:{provider:b.channel==='pos'?'in_person':'paystack',status:b.channel==='pos'?'paid':'pending',customer_email_provided:validEmail(b.customerEmail),method:b.channel==='pos'?method:undefined,register_session_id:registerSessionId,client_sale_id:b.channel==='pos'?clientSaleId:undefined,price_snapshot_verified:b.channel==='pos'&&snapshotItems.some((item:any)=>item.unitPrice!==undefined),discount_rate:b.channel==='pos'?discountRate:undefined,tendered_amount:tenderedAmount,change_due:b.channel==='pos'?changeDue:undefined},p_shipping_address:safeAddress,p_shipping:shipping,p_tax_rate:0.08,p_discount:discount,p_items:snapshotItems.map((i:any)=>({productId:i.productId,quantity:Number(i.quantity),size:i.size||null,color:i.color||null,...(i.unitPrice!==undefined?{unitPrice:i.unitPrice}:{})}))});
     if(r.error) {
       if(clientSaleId&&/duplicate key|unique constraint/i.test(r.error.message)){const prior=await sb.from('orders').select('*').eq('channel','pos').contains('payment_details',{client_sale_id:clientSaleId}).maybeSingle();if(prior.data){const existingItems=await sb.from('order_items').select('*').eq('order_id',prior.data.id);if(!existingItems.error)return res.status(200).json({order:orderFromRows(prior.data,existingItems.data||[])});}}
       const conflict=/insufficient stock|product .* not found/i.test(r.error.message);
@@ -358,7 +360,7 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
       if (!appUrl || appUrl === 'MY_APP_URL') return res.status(503).json({error:'Payment return URL is not configured'});
       const reference = `aura_${id}_${Date.now()}`;
       const payment = await paystackRequest('/transaction/initialize', { method:'POST', body:JSON.stringify({email:b.customerEmail,amount:Math.round(Number(o.data.total)*100),currency:'GHS',reference,callback_url:`${appUrl.replace(/\/$/,'')}/api/store/payments/paystack/callback`,channels:method==='mobile_money'?['mobile_money']:['card'],metadata:{order_id:id,custom_fields:[{display_name:'Order ID',variable_name:'order_id',value:id}]}}) });
-      await sb.from('orders').update({payment_details:{provider:'paystack',status:'pending',reference}}).eq('id',id);
+      await sb.from('orders').update({payment_details:{provider:'paystack',status:'pending',reference,customer_email_provided:emailProvided}}).eq('id',id);
       return res.status(201).json({paymentUrl:payment.authorization_url});
     }
     res.status(201).json({order:orderFromRows(o.data,its.data||[])});
