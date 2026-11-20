@@ -229,15 +229,16 @@ export async function registerSalesAccount(req: Request, res: Response) {
   try {
     await connectAuthDatabase();
     const { name, email, password } = (req.body || {}) as { name?: string; email?: string; password?: string };
-    if (!validIdentity({ name, email }) || !validatePassword(password)) {
+    const identity = { name, email };
+    if (!validIdentity(identity) || !validatePassword(password)) {
       return res.status(400).json({ error: 'Name, email, and a password of 8 to 128 characters are required' });
     }
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = identity.email.trim().toLowerCase();
     if (await findUserByEmail(normalizedEmail)) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
     const user = await createUser({
-      name: name.trim(),
+      name: identity.name.trim(),
       email: normalizedEmail,
       password,
       role: 'pending',
@@ -265,20 +266,21 @@ export async function registerOwnerAccount(req: Request, res: Response) {
       password?: string;
       role?: 'sales' | 'customer';
     };
+    const identity = { name, email };
     // No password field — admin supplies name, email and role only.
     // Supabase sends the new user an invite email so they set their own password.
-    if (!validIdentity({ name, email }) || (role !== 'sales' && role !== 'customer')) {
+    if (!validIdentity(identity) || (role !== 'sales' && role !== 'customer')) {
       return res.status(400).json({ error: 'Name, email and role are required' });
     }
     if (actor?.role === 'owner' && role !== 'sales') {
       return res.status(403).json({ error: 'Owner accounts may invite sales staff only' });
     }
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = identity.email.trim().toLowerCase();
     if (await findUserByEmail(normalizedEmail)) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
     // No password passed — createUser uses inviteUserByEmail instead.
-    const user = await createUser({ name: name.trim(), email: normalizedEmail, role });
+    const user = await createUser({ name: identity.name.trim(), email: normalizedEmail, role });
     if (actor) await recordPrivilegedActivity(actor, `invited ${role} account ${normalizedEmail}`);
     return res.status(201).json({
       message: `Invite sent to ${normalizedEmail}. They will receive an email to set their own password.`,
@@ -303,7 +305,8 @@ export async function registerOwnerBootstrap(req: Request, res: Response) {
   try {
     await connectAuthDatabase();
     const { name, email, password } = (req.body || {}) as { name?: string; email?: string; password?: string };
-    if (!validIdentity({ name, email }) || !validatePassword(password)) {
+    const identity = { name, email };
+    if (!validIdentity(identity) || !validatePassword(password)) {
       return res.status(400).json({ error: 'Name, email, and a password of 8 to 128 characters are required' });
     }
     const { data: existingOwner, error: ownerError } = await getSupabaseClient().from('profiles')
@@ -313,11 +316,11 @@ export async function registerOwnerBootstrap(req: Request, res: Response) {
     if (ownerError) throw ownerError;
     if (existingOwner) return res.status(409).json({ error: 'An owner account already exists. Please sign in.' });
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = identity.email.trim().toLowerCase();
     if (await findUserByEmail(normalizedEmail)) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
-    const user = await createUser({ name: name.trim(), email: normalizedEmail, password, role: 'owner' });
+    const user = await createUser({ name: identity.name.trim(), email: normalizedEmail, password, role: 'owner' });
     return res.status(201).json({ message: 'Owner account created successfully. You can now sign in.', user: publicUser(user) });
   } catch (error) {
     if (isUniqueViolation(error)) {
