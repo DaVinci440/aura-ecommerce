@@ -361,7 +361,7 @@ storeRouter.post('/orders',orderRateLimit,requirePOSAccess,async(req,res)=>{
       const reference = `aura_${id}_${Date.now()}`;
       const payment = await paystackRequest('/transaction/initialize', { method:'POST', body:JSON.stringify({email:b.customerEmail,amount:Math.round(Number(o.data.total)*100),currency:'GHS',reference,callback_url:`${appUrl.replace(/\/$/,'')}/api/store/payments/paystack/callback`,channels:method==='mobile_money'?['mobile_money']:['card'],metadata:{order_id:id,custom_fields:[{display_name:'Order ID',variable_name:'order_id',value:id}]}}) });
       await sb.from('orders').update({payment_details:{provider:'paystack',status:'pending',reference,customer_email_provided:emailProvided}}).eq('id',id);
-      return res.status(201).json({paymentUrl:payment.authorization_url});
+      return res.status(201).json({paymentUrl:payment.authorization_url,accessCode:payment.access_code});
     }
     res.status(201).json({order:orderFromRows(o.data,its.data||[])});
   }catch(e:any){console.error('Order processing failed:',e);res.status(503).json({error:'Could not complete transaction'});}

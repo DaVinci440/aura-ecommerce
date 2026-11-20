@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import Paystack from '@paystack/inline-js';
 import { ArrowDown, ArrowRight, Check, ChevronDown, Heart, Menu, Minus, Plus, Search, ShoppingBag, X } from 'lucide-react';
 
 type Product = {
@@ -94,6 +95,16 @@ export function Storefront() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not start checkout.');
+      if (data.accessCode) {
+        setCheckoutOpen(false);
+        const popup = new Paystack();
+        popup.resumeTransaction(data.accessCode, {
+          onSuccess: transaction => window.location.assign(`/api/store/payments/paystack/callback?reference=${encodeURIComponent(transaction.reference)}`),
+          onCancel: () => { setBusy(false); setNotice('Payment was cancelled. Your bag is still saved.'); },
+          onError: error => { setBusy(false); setNotice(error.message || 'Paystack checkout could not be opened.'); },
+        });
+        return;
+      }
       if (data.paymentUrl) { window.location.assign(data.paymentUrl); return; }
       throw new Error('Payment provider did not return a checkout link.');
     } catch (error) {
