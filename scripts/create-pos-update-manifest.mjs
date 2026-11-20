@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const root = process.argv[2];
 const repository = process.env.GITHUB_REPOSITORY;
@@ -16,19 +16,31 @@ function walk(directory) {
   }
 }
 walk(root);
-const windowsSetup = files.find(path => /_x64-setup\.exe$/i.test(path));
-const macArchive = files.find(path => /\.app\.tar\.gz$/i.test(path));
-if (!windowsSetup || !files.includes(`${windowsSetup}.sig`)) throw new Error('Windows NSIS updater artifact or its signature is missing.');
-if (!macArchive || !files.includes(`${macArchive}.sig`)) throw new Error('macOS updater archive or its signature is missing.');
-const assetUrl = path => `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(path.split(/[\\/]/).pop())}`;
-const signature = path => readFileSync(`${path}.sig`, 'utf8').trim();
+const normalizePath = path => path.replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase();
+const filesByNormalizedPath = new Map(files.map(path => [normalizePath(path), path]));
+const findFile = pattern => files.find(path => pattern.test(basename(path.replaceAll('\\', '/'))));
+const findSignature = path => filesByNormalizedPath.get(normalizePath(`${path}.sig`));
+const windowsSetup = findFile(/_x64-setup\.exe$/i);
+const windowsSignature = windowsSetup && findSignature(windowsSetup);
+const macArchive = findFile(/\.app\.tar\.gz$/i);
+const macSignature = macArchive && findSignature(macArchive);
+if (!windowsSetup || !windowsSignature) {
+  throw new Error(`Windows NSIS updater artifact or its signature is missing. Found: ${files.map(path => basename(path.replaceAll('\\', '/'))).join(', ') || '(no files)'}`);
+}
+if (!macArchive || !macSignature) {
+  throw new Error(`macOS updater archive or its signature is missing. Expected *.app.tar.gz and *.app.tar.gz.sig under the universal-apple-darwin bundle. Found: ${files.map(path => basename(path.replaceAll('\\', '/'))).join(', ') || '(no files)'}`);
+}
+const assetUrl = path => `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(basename(path.replaceAll('\\', '/')))}`;
+const signature = path => readFileSync(path, 'utf8').trim();
+const macUpdate = { url: assetUrl(macArchive), signature: signature(macSignature) };
 const manifest = {
   version,
   notes: `Aura POS ${version}`,
   pub_date: new Date().toISOString(),
   platforms: {
-    'windows-x86_64': { url: assetUrl(windowsSetup), signature: signature(windowsSetup) },
-    'darwin-aarch64': { url: assetUrl(macArchive), signature: signature(macArchive) },
+    'windows-x86_64': { url: assetUrl(windowsSetup), signature: signature(windowsSignature) },
+    'darwin-aarch64': macUpdate,
+    'darwin-x86_64': macUpdate,
   },
 };
 mkdirSync(root, { recursive: true });
