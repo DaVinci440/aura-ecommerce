@@ -10,6 +10,8 @@ type Product = {
 type CartItem = { product: Product; size: string; color: string; quantity: number };
 type StoreCategory = { slug: string; name: string };
 const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+const apiUrl = (path: string) => `${apiBaseUrl}${path}`;
 
 export function Storefront() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -32,7 +34,7 @@ export function Storefront() {
   const loadProducts = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/store/products');
+      const response = await fetch(apiUrl('/api/store/products'));
       if (!response.ok) throw new Error('We could not load the collection. Please try again.');
       const data = await response.json();
       setProducts(Array.isArray(data.products) ? data.products : []);
@@ -43,7 +45,7 @@ export function Storefront() {
 
   useEffect(() => {
     void loadProducts();
-    fetch('/api/store/categories').then(async response => {
+    fetch(apiUrl('/api/store/categories')).then(async response => {
       if (!response.ok) throw new Error('Categories are unavailable');
       const data = await response.json();
       setCategories(Array.isArray(data.categories) ? data.categories : []);
@@ -84,7 +86,7 @@ export function Storefront() {
     if (!cart.length || busy) return;
     setBusy(true);
     try {
-      const response = await fetch('/api/store/orders', {
+      const response = await fetch(apiUrl('/api/store/orders'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channel: 'online', customerName: customer.name, customerEmail: customer.email,
@@ -99,7 +101,7 @@ export function Storefront() {
         setCheckoutOpen(false);
         const popup = new Paystack();
         popup.resumeTransaction(data.accessCode, {
-          onSuccess: transaction => window.location.assign(`/api/store/payments/paystack/callback?reference=${encodeURIComponent(transaction.reference)}`),
+          onSuccess: transaction => window.location.assign(apiUrl(`/api/store/payments/paystack/callback?reference=${encodeURIComponent(transaction.reference)}`)),
           onCancel: () => { setBusy(false); setNotice('Payment was cancelled. Your bag is still saved.'); },
           onError: error => { setBusy(false); setNotice(error.message || 'Paystack checkout could not be opened.'); },
         });
