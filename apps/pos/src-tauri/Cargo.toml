@@ -1,6 +1,6 @@
 [package]
 name = "aura-pos"
-version = "1.0.1"
+version = "1.0.2"
 description = "Modest & Stylish by Ohemaaba point of sale"
 authors = ["Aura"]
 edition = "2021"
