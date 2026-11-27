@@ -87,13 +87,26 @@ function trustedDesktopUrl(url: URL) {
     || (url.protocol === 'http:' && url.hostname === 'tauri.localhost' && !url.port);
 }
 
+function trustedWebOrigins() {
+  return [process.env.APP_URL, ...(process.env.TRUSTED_ORIGINS || '').split(',')]
+    .flatMap(value => {
+      const candidate = value?.trim();
+      if (!candidate || candidate.startsWith('MY_')) return [];
+      try {
+        const url = new URL(candidate);
+        return ['https:', 'http:'].includes(url.protocol) ? [url.origin] : [];
+      } catch {
+        return [];
+      }
+    });
+}
+
 export function corsForTrustedOrigins(req: Request, res: Response, next: NextFunction) {
   const origin = req.get('origin');
   if (!origin) return next();
   let parsed: URL;
   try { parsed = new URL(origin); } catch { return res.status(403).json({ error: 'Request origin is not allowed' }); }
-  const allowed = new Set<string>(['tauri://localhost', 'http://tauri.localhost']);
-  try { if (process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) allowed.add(new URL(process.env.APP_URL).origin); } catch { /* checked at production startup */ }
+  const allowed = new Set<string>(['tauri://localhost', 'http://tauri.localhost', ...trustedWebOrigins()]);
   if (process.env.NODE_ENV !== 'production') {
     for (const port of [3000, 3001, 5173, 5174, 5180, 5181]) { allowed.add(`http://localhost:${port}`); allowed.add(`http://127.0.0.1:${port}`); }
   }
@@ -112,10 +125,7 @@ export function sameOriginForWrites(req: Request, res: Response, next: NextFunct
   if (!origin) return next(); // server-to-server calls such as the verified Paystack webhook
   let originUrl: URL;
   try { originUrl = new URL(origin); } catch { return res.status(403).json({ error: 'Request origin is not allowed' }); }
-  const allowed = new Set<string>();
-  allowed.add('tauri://localhost');
-  allowed.add('http://tauri.localhost');
-  try { if (process.env.APP_URL && !process.env.APP_URL.startsWith('MY_')) allowed.add(new URL(process.env.APP_URL).origin); } catch { /* checked at production startup */ }
+  const allowed = new Set<string>(['tauri://localhost', 'http://tauri.localhost', ...trustedWebOrigins()]);
   if (process.env.NODE_ENV !== 'production') {
     allowed.add('http://localhost:3000');
     allowed.add('http://localhost:3001');
