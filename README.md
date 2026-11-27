@@ -37,6 +37,12 @@ When online, staff can save a six-digit offline PIN from the POS sidebar. The ap
 
 The GitHub Actions workflow `.github/workflows/pos-desktop.yml` builds Windows MSI/NSIS installers and a macOS DMG when run manually. Enter the public API origin and Supabase publishable key in the workflow form; the Supabase project URL is already set. macOS distribution outside local testing also requires Apple code signing and notarization credentials.
 
+### Host the API for installed POS apps
+
+The desktop app must use a public API; `localhost:3000` only reaches the computer running the API. To deploy this repository's API on Render, create a new Blueprint from this repository and use [`render.yaml`](./render.yaml). In Render, set `SUPABASE_SERVICE_ROLE_KEY` to the server-only service-role key and `APP_URL` to the public storefront origin (for example, `https://your-store.example`). Add `PAYSTACK_SECRET_KEY` and `GEMINI_API_KEY` only if those server features are enabled. Never put the service-role key in the POS installer or a `VITE_` variable.
+
+After Render finishes deploying, open `https://<your-render-service>.onrender.com/api/health` and confirm it returns the Aura API health response. Then run `.github/workflows/pos-desktop.yml` manually with the service's HTTPS origin as `api_base_url` and the project's Supabase publishable key. Install the resulting release; it will connect to the hosted API without requiring `npm run dev:api` on the workstation. Local development can continue using `npm run dev:all` and `http://localhost:3000`.
+
 The staff frontend is a staff portal: unauthenticated visitors see staff sign-in, and customer accounts are sent to `/shop/`. Customer browsing, cart, and online checkout live in `website/` only.
 
 ## Supabase Auth setup
