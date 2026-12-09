@@ -11,6 +11,7 @@ type Product = {
 };
 type CartItem = { product: Product; size: string; color: string; quantity: number };
 type StoreCategory = { slug: string; name: string };
+type StorePage = 'home' | 'contact' | 'track-order' | 'preorder';
 type TrackedOrder = {
   id: string;
   status: 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
@@ -26,8 +27,16 @@ const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-G
 const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const apiUrl = (path: string) => `${apiBaseUrl}${path}`;
 const whatsappUrl = (message: string) => `https://wa.me/233552867632?text=${encodeURIComponent(message)}`;
+const storePageFromPath = (pathname: string): StorePage => {
+  const path = pathname.replace(/\/+$/, '');
+  if (path.endsWith('/contact')) return 'contact';
+  if (path.endsWith('/track-order')) return 'track-order';
+  if (path.endsWith('/preorder')) return 'preorder';
+  return 'home';
+};
 
 export function Storefront() {
+  const [activePage, setActivePage] = useState<StorePage>(() => storePageFromPath(window.location.pathname));
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +61,40 @@ export function Storefront() {
   const [contactDetails, setContactDetails] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
   const [preOrderDetails, setPreOrderDetails] = useState({ name: '', phone: '', product: '', notes: '' });
 
+  const navigateToPage = (page: StorePage) => {
+    const path = page === 'home' ? '/shop/' : `/shop/${page}`;
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
+    setActivePage(page);
+    setMobileMenu(false);
+    setSelected(null);
+    setCartOpen(false);
+    setCheckoutOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToCollection = (nextCategory = category) => {
+    setCategory(nextCategory);
+    if (activePage === 'home') {
+      document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    navigateToPage('home');
+    window.setTimeout(() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }), 0);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActivePage(storePageFromPath(window.location.pathname));
+      setMobileMenu(false);
+      setSelected(null);
+      setCartOpen(false);
+      setCheckoutOpen(false);
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const loadProducts = async () => {
     setLoading(true);
     try {
@@ -65,6 +108,7 @@ export function Storefront() {
   };
 
   useEffect(() => {
+    if (activePage !== 'home') return;
     void loadProducts();
     fetch(apiUrl('/api/store/categories')).then(async response => {
       if (!response.ok) throw new Error('Categories are unavailable');
@@ -75,7 +119,7 @@ export function Storefront() {
     if (params.get('payment') === 'success') setNotice(`Payment confirmed. Order ${params.get('order') || ''} is being prepared.`);
     if (params.get('payment') === 'failed') setNotice('Payment was not completed. If you were charged, please contact the store.');
     if (params.has('payment')) window.history.replaceState({}, '', window.location.pathname);
-  }, []);
+  }, [activePage]);
 
   const filtered = useMemo(() => products.filter(product => {
     const inCategory = category === 'all' || product.category === category;
@@ -198,22 +242,23 @@ export function Storefront() {
     <header className="sticky top-0 z-30 border-b border-[#e8e4dc] bg-[#f8f7f4]/95 backdrop-blur">
       <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
         <button className="md:hidden" aria-label="Open menu" onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X /> : <Menu />}</button>
-        <a href="/shop/" className="text-center leading-tight"><span className="block font-serif text-[21px] tracking-[.05em]">OHEMAABA</span><span className="mt-1 block text-[9px] tracking-[.31em] text-[#827c72]">MODEST &amp; STYLISH</span></a>
+        <a href="/shop/" onClick={event => { event.preventDefault(); navigateToPage('home'); }} className="text-center leading-tight"><span className="block font-serif text-[21px] tracking-[.05em]">OHEMAABA</span><span className="mt-1 block text-[9px] tracking-[.31em] text-[#827c72]">MODEST &amp; STYLISH</span></a>
         <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
-          <button onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>SHOP</button>
-          <button onClick={() => { setCategory('Dresses'); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>DRESSES</button>
-          <a href="#preorder">PRE-ORDER</a>
-          <a href="#track-order">TRACK ORDER</a>
-          <a href="#contact">CONTACT</a>
+          <button onClick={() => navigateToCollection()}>SHOP</button>
+          <button onClick={() => navigateToCollection('Dresses')}>DRESSES</button>
+          <a href="/shop/preorder" onClick={event => { event.preventDefault(); navigateToPage('preorder'); }}>PRE-ORDER</a>
+          <a href="/shop/track-order" onClick={event => { event.preventDefault(); navigateToPage('track-order'); }}>TRACK ORDER</a>
+          <a href="/shop/contact" onClick={event => { event.preventDefault(); navigateToPage('contact'); }}>CONTACT</a>
         </nav>
-        <div className="flex items-center gap-4"><label className="hidden items-center gap-2 border-b border-[#d8d2c8] pb-1 md:flex"><Search className="h-4 w-4 text-[#7d776d]" /><input value={search} onChange={event => { setSearch(event.target.value); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }} placeholder="Search pieces" className="w-24 bg-transparent text-xs outline-none placeholder:text-[#999188]" /></label><button onClick={() => setCartOpen(true)} className="relative p-2" aria-label={`Shopping bag, ${count} items`}><ShoppingBag className="h-5 w-5" />{count > 0 && <span className="absolute -right-1 -top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#28352d] px-1 text-[9px] text-white">{count}</span>}</button></div>
+        <div className="flex items-center gap-4">{activePage === 'home' && <label className="hidden items-center gap-2 border-b border-[#d8d2c8] pb-1 md:flex"><Search className="h-4 w-4 text-[#7d776d]" /><input value={search} onChange={event => { setSearch(event.target.value); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }} placeholder="Search pieces" className="w-24 bg-transparent text-xs outline-none placeholder:text-[#999188]" /></label>}<button onClick={() => setCartOpen(true)} className="relative p-2" aria-label={`Shopping bag, ${count} items`}><ShoppingBag className="h-5 w-5" />{count > 0 && <span className="absolute -right-1 -top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#28352d] px-1 text-[9px] text-white">{count}</span>}</button></div>
       </div>
-      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categoryOptions.map(item => <button key={item.slug} className="block py-2 text-sm" onClick={() => { setCategory(item.slug); setMobileMenu(false); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>{item.name}</button>)}{[['Pre-order', '#preorder'], ['Track order', '#track-order'], ['Contact', '#contact']].map(([label, href]) => <a key={href} href={href} className="block py-2 text-sm" onClick={() => setMobileMenu(false)}>{label}</a>)}</div>}
+      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categoryOptions.map(item => <button key={item.slug} className="block py-2 text-sm" onClick={() => navigateToCollection(item.slug)}>{item.name}</button>)}{([['Pre-order', 'preorder'], ['Track order', 'track-order'], ['Contact', 'contact']] as const).map(([label, page]) => <a key={page} href={`/shop/${page}`} className="block py-2 text-sm" onClick={event => { event.preventDefault(); navigateToPage(page); }}>{label}</a>)}</div>}
     </header>
 
     {notice && <div className="fixed right-4 top-24 z-50 max-w-sm rounded-xl bg-[#28352d] px-5 py-3 text-sm text-white shadow-xl" role="status">{notice}<button onClick={() => setNotice('')} className="ml-4 text-white/70" aria-label="Dismiss"><X className="inline h-4 w-4" /></button></div>}
 
     <main>
+      {activePage === 'home' && <>
       <section className="relative isolate min-h-[590px] overflow-hidden bg-[#e9e4db] md:min-h-[690px]">
         <img src={heroImage} alt="Ohemaaba wearing a colourful modest fashion design" className="absolute inset-0 h-full w-full object-cover object-[center_20%]" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#171b18]/75 via-[#171b18]/30 to-transparent" />
@@ -237,8 +282,9 @@ export function Storefront() {
       </section>
 
       <section id="story" className="bg-[#eae6de]"><div className="mx-auto grid max-w-[1400px] md:grid-cols-2"><div className="flex aspect-[4/5] min-h-[370px] items-center justify-center bg-[#eae6de]"><img src={storyImage} alt="Ohemaaba in a modest black outfit" className="h-full w-full object-contain object-center" loading="lazy" /></div><div className="flex items-center px-8 py-16 md:px-16 lg:px-24"><div className="max-w-[460px]"><span className="text-[10px] tracking-[.3em] text-[#8d674d]">A NOTE FROM OHEMAABA</span><h2 className="mt-4 font-serif text-4xl leading-tight md:text-[52px]">Style that feels<br /><i>like yourself.</i></h2><p className="mt-6 text-sm leading-7 text-[#68635b]">We believe what you wear should meet you where you are. Our collections bring together graceful silhouettes, a little bit of colour, and pieces you reach for again and again.</p><button onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })} className="mt-8 inline-flex items-center gap-3 text-[10px] tracking-[.18em]">FIND YOUR NEXT FAVOURITE <ArrowRight className="h-4 w-4" /></button></div></div></div></section>
+      </>}
 
-      <section id="preorder" className="scroll-mt-24 bg-[#28352d] px-5 py-16 text-[#f8f7f4] md:px-10 md:py-24">
+      {activePage === 'preorder' && <section id="preorder" className="scroll-mt-24 bg-[#28352d] px-5 py-16 text-[#f8f7f4] md:px-10 md:py-24">
         <div className="mx-auto grid max-w-[1200px] gap-10 md:grid-cols-[.9fr_1.1fr] md:items-center md:gap-16">
           <div>
             <span className="text-[10px] tracking-[.3em] text-[#d9c4a5]">PRE-ORDER ENQUIRIES</span>
@@ -265,9 +311,9 @@ export function Storefront() {
             <button className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#28352d] px-5 py-3.5 text-sm font-medium text-white transition hover:bg-[#3d5144]"><MessageCircle className="h-4 w-4" /> Send enquiry on WhatsApp</button>
           </form>
         </div>
-      </section>
+      </section>}
 
-      <section id="track-order" className="scroll-mt-24 bg-[#f8f7f4] px-5 py-16 md:px-10 md:py-24">
+      {activePage === 'track-order' && <section id="track-order" className="scroll-mt-24 bg-[#f8f7f4] px-5 py-16 md:px-10 md:py-24">
         <div className="mx-auto max-w-[1200px]">
           <div className="mb-9 max-w-2xl">
             <span className="text-[10px] tracking-[.3em] text-[#8d674d]">ORDER UPDATES</span>
@@ -315,28 +361,28 @@ export function Storefront() {
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
-      <section id="contact" className="scroll-mt-24 bg-[#eae6de] px-5 py-16 md:px-10 md:py-24">
+      {activePage === 'contact' && <section id="contact" className="contact-page scroll-mt-24 bg-[#eae6de] px-5 py-16 md:px-10 md:py-24">
         <div className="mx-auto max-w-[1200px]">
-          <div className="mb-9 max-w-2xl">
+          <div className="contact-intro mb-9 max-w-2xl">
             <span className="text-[10px] tracking-[.3em] text-[#8d674d]">GET IN TOUCH</span>
             <h2 className="mt-3 font-serif text-4xl md:text-5xl">We’d love to hear from you</h2>
             <p className="mt-4 text-sm leading-6 text-[#68635b]">Questions about an order, a product, or visiting our shop? Send us a message and we’ll be happy to help.</p>
           </div>
           <div className="grid gap-6 lg:grid-cols-[.8fr_1.2fr]">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-              <a href="tel:+233552867632" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
+              <a href="tel:+233552867632" className="contact-card rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
                 <Phone className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">Call us</h3><p className="mt-2 text-sm text-[#777168]">+233 55 286 7632</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Call now →</span>
               </a>
-              <a href={whatsappUrl('Hello Ohemaaba, I have a question about your store.')} target="_blank" rel="noreferrer" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
+              <a href={whatsappUrl('Hello Ohemaaba, I have a question about your store.')} target="_blank" rel="noreferrer" className="contact-card rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
                 <MessageCircle className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">WhatsApp</h3><p className="mt-2 text-sm text-[#777168]">Message us directly for help with products or orders.</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Chat with us →</span>
               </a>
-              <a href="https://www.google.com/maps/dir/?api=1&destination=PCVQ%2B4J5%2C%20Kumasi%2C%20Ghana" target="_blank" rel="noreferrer" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d] sm:col-span-2 lg:col-span-1">
+              <a href="https://www.google.com/maps/dir/?api=1&destination=PCVQ%2B4J5%2C%20Kumasi%2C%20Ghana" target="_blank" rel="noreferrer" className="contact-card rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d] sm:col-span-2 lg:col-span-1">
                 <MapPin className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">Visit our shop</h3><p className="mt-2 text-sm leading-6 text-[#777168]">Same building as the MTN building, Kenyase-Kumasi, Ghana.</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Get directions →</span>
               </a>
             </div>
-            <form onSubmit={sendContactMessage} className="rounded-2xl border border-[#ded7cd] bg-white p-6 md:p-8">
+            <form onSubmit={sendContactMessage} className="contact-form rounded-2xl border border-[#ded7cd] bg-white p-6 md:p-8">
               <h3 className="font-serif text-2xl">Send a message</h3>
               <p className="mt-2 text-sm text-[#777168]">Your message will open in WhatsApp so you can review it before sending.</p>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -362,16 +408,16 @@ export function Storefront() {
             </form>
           </div>
         </div>
-      </section>
+      </section>}
     </main>
     <footer className="bg-[#28352d] px-5 py-14 text-[#f8f7f4] md:px-10">
       <div className="mx-auto grid max-w-[1400px] gap-10 md:grid-cols-3">
         <div><span className="font-serif text-2xl tracking-wider">OHEMAABA</span><p className="mt-3 max-w-xs text-xs leading-6 text-white/60">Modest &amp; Stylish. Thoughtful wardrobe staples, proudly made in Ghana.</p></div>
         <div className="text-[10px] tracking-[.17em]">
           <p className="mb-4 text-white/40">CUSTOMER CARE</p>
-          <a className="block py-1" href="#preorder">PRE-ORDER ENQUIRIES</a>
-          <a className="block py-1" href="#track-order">TRACK YOUR ORDER</a>
-          <a className="block py-1" href="#contact">CONTACT US</a>
+          <a className="block py-1" href="/shop/preorder" onClick={event => { event.preventDefault(); navigateToPage('preorder'); }}>PRE-ORDER ENQUIRIES</a>
+          <a className="block py-1" href="/shop/track-order" onClick={event => { event.preventDefault(); navigateToPage('track-order'); }}>TRACK YOUR ORDER</a>
+          <a className="block py-1" href="/shop/contact" onClick={event => { event.preventDefault(); navigateToPage('contact'); }}>CONTACT US</a>
         </div>
         <div className="text-[10px] tracking-[.17em]">
           <p className="mb-4 text-white/40">CONTACT &amp; LOCATION</p>
@@ -389,12 +435,12 @@ export function Storefront() {
     {checkoutOpen && <div className="fixed inset-0 z-[60] overflow-y-auto bg-[#faf7f2]">
       <header className="sticky top-0 z-10 border-b border-[#e8e4dc] bg-[#faf7f2]/95 backdrop-blur">
         <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
-          <a href="/shop/" className="font-serif text-[21px] tracking-[.05em]">OHEMAABA</a>
+          <a href="/shop/" onClick={event => { event.preventDefault(); navigateToPage('home'); }} className="font-serif text-[21px] tracking-[.05em]">OHEMAABA</a>
           <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
-            <a href="/shop/#collection">SHOP</a>
-            <a href="/shop/#preorder">PRE-ORDER</a>
-            <a href="/shop/#track-order">TRACK ORDER</a>
-            <a href="/shop/#contact">CONTACT</a>
+            <a href="/shop/#collection" onClick={event => { event.preventDefault(); navigateToCollection(); }}>SHOP</a>
+            <a href="/shop/preorder" onClick={event => { event.preventDefault(); navigateToPage('preorder'); }}>PRE-ORDER</a>
+            <a href="/shop/track-order" onClick={event => { event.preventDefault(); navigateToPage('track-order'); }}>TRACK ORDER</a>
+            <a href="/shop/contact" onClick={event => { event.preventDefault(); navigateToPage('contact'); }}>CONTACT</a>
           </nav>
           <button type="button" onClick={() => { setCheckoutOpen(false); setCartOpen(true); }} className="relative p-2" aria-label={`Back to bag, ${count} items`}>
             <ShoppingBag className="h-5 w-5" />
