@@ -114,7 +114,10 @@ export function Storefront() {
       if (!response.ok) throw new Error('Categories are unavailable');
       const data = await response.json();
       setCategories(Array.isArray(data.categories) ? data.categories : []);
-    }).catch(() => setCategories([]));
+    }).catch(error => {
+      setCategories([]);
+      setNotice(error instanceof Error ? error.message : 'Categories are unavailable.');
+    });
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment') === 'success') setNotice(`Payment confirmed. Order ${params.get('order') || ''} is being prepared.`);
     if (params.get('payment') === 'failed') setNotice('Payment was not completed. If you were charged, please contact the store.');
@@ -127,8 +130,17 @@ export function Storefront() {
     const inSearch = !term || [product.name, product.description, ...(product.tags || [])].join(' ').toLowerCase().includes(term);
     return inCategory && inSearch;
   }), [products, category, search]);
-  const categoryOptions = [{ slug: 'all', name: 'All pieces' }, ...categories];
-  const dressesCategory = categories.find(item => item.slug.toLowerCase().includes('dress') || item.name.toLowerCase().includes('dress'))?.slug || 'dresses';
+  const categoryLabel = (slug: string) => categories.find(item => item.slug === slug)?.name
+    || slug.replace(/[-_]/g, ' ').replace(/\b\w/g, character => character.toUpperCase());
+  const productCategories = [...new Set(products.map(product => product.category))].sort();
+  const categoryOptions = [
+    { slug: 'all', name: 'All pieces' },
+    ...productCategories.map(slug => ({ slug, name: categoryLabel(slug) })),
+  ];
+  const dressesCategory = categoryOptions.find(item => item.slug !== 'all'
+    && (item.slug.toLowerCase().includes('dress') || item.name.toLowerCase().includes('dress')))?.slug
+    || categories.find(item => item.slug.toLowerCase().includes('dress') || item.name.toLowerCase().includes('dress'))?.slug
+    || 'dresses';
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const shipping = deliveryMethod === 'pickup' || subtotal >= 150 ? 0 : cart.length ? 15 : 0;
@@ -277,7 +289,7 @@ export function Storefront() {
         <div className="mb-10 flex flex-col justify-between gap-6 md:flex-row md:items-end"><div><span className="text-[10px] tracking-[.3em] text-[#8d674d]">THE OHEMAABA EDIT</span><h2 className="mt-3 font-serif text-4xl md:text-[48px]">Pieces to live in.</h2><p className="mt-3 text-sm text-[#777168]">A thoughtful wardrobe, one favourite at a time.</p></div><div className="flex gap-2 overflow-x-auto pb-1">{categoryOptions.map(item => <button key={item.slug} onClick={() => setCategory(item.slug)} className={`shrink-0 border px-4 py-2.5 text-[10px] tracking-[.12em] transition ${category === item.slug ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#dfd9cf] text-[#615d55] hover:border-[#28352d]'}`}>{item.name.toUpperCase()}</button>)}</div></div>
         {loading ? <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <div key={i} className="aspect-[3/4] animate-pulse bg-[#eae6de]" />)}</div> : filtered.length === 0 ? <div className="py-24 text-center"><p className="font-serif text-2xl">No pieces found</p><p className="mt-2 text-sm text-[#777168]">Try another category or search.</p></div> : <div className="grid grid-cols-2 gap-x-4 gap-y-9 md:grid-cols-3 md:gap-x-6 md:gap-y-12 lg:grid-cols-4">{filtered.map(product => <article key={product.id} className="group cursor-pointer" onClick={() => { setSelected(product); setSize(product.sizes[0] || 'One size'); setColor(product.colors[0] || 'Default'); }}>
           <div className="relative aspect-[3/4] overflow-hidden bg-[#ebe7df]"><img src={product.imageUrl || 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=900&q=80'} alt={product.name} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.04]" />{(product.isNewArrival || product.isFeatured) && <span className="absolute left-3 top-3 bg-[#f8f7f4] px-2.5 py-1.5 text-[8px] tracking-[.17em]">{product.isNewArrival ? 'NEW ARRIVAL' : 'OHEMAABA EDIT'}</span>}<button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#f8f7f4]/90 transition hover:bg-white" aria-label="Add to favourites" onClick={e => { e.stopPropagation(); setNotice('Sign in to save your favourites.'); }}><Heart className="h-4 w-4" /></button>{product.stock < 1 && <span className="absolute inset-x-0 bottom-0 bg-[#28241f]/75 py-2 text-center text-[10px] tracking-[.14em] text-white">SOLD OUT</span>}</div>
-          <div className="flex items-start justify-between gap-2 pt-3"><div><h3 className="font-serif text-[15px] sm:text-base">{product.name}</h3><p className="mt-1 text-[10px] capitalize tracking-[.1em] text-[#898277]">{product.category}</p></div><span className="shrink-0 pt-0.5 text-xs">{money(product.price)}</span></div>
+          <div className="flex items-start justify-between gap-2 pt-3"><div><h3 className="font-serif text-[15px] sm:text-base">{product.name}</h3><p className="mt-1 text-[10px] capitalize tracking-[.1em] text-[#898277]">{categoryLabel(product.category)}</p></div><span className="shrink-0 pt-0.5 text-xs">{money(product.price)}</span></div>
         </article>)}</div>}
         <div className="mt-12 text-center"><button onClick={loadProducts} className="border-b border-[#83735f] pb-1 text-[10px] tracking-[.2em] text-[#5f574d]">REFRESH THE COLLECTION</button></div>
       </section>
