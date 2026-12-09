@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Paystack from '@paystack/inline-js';
-import { ArrowDown, ArrowRight, Check, ChevronDown, Heart, Menu, Minus, Plus, Search, ShoppingBag, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, ChevronDown, Heart, MapPin, Menu, Minus, Plus, Search, ShoppingBag, Truck, X } from 'lucide-react';
 import heroImage from './assets/ohemaaba-profile.jpg';
 import storyImage from './assets/our-story.jpg';
 
@@ -172,100 +172,113 @@ export function Storefront() {
 
     {cartOpen && <div className="fixed inset-0 z-50 bg-black/35" onClick={() => setCartOpen(false)}><aside className="ml-auto flex h-full w-full max-w-md flex-col bg-[#f8f7f4]" onClick={event => event.stopPropagation()}><div className="flex items-center justify-between border-b border-[#e5e0d7] p-5"><div><span className="font-serif text-2xl">Your bag</span><span className="ml-2 text-xs text-[#898277]">({count})</span></div><button onClick={() => setCartOpen(false)} aria-label="Close bag"><X /></button></div>{cart.length === 0 ? <div className="flex flex-1 flex-col items-center justify-center text-center"><ShoppingBag className="h-7 w-7 text-[#898277]" /><p className="mt-4 font-serif text-xl">Your bag is waiting.</p><button onClick={() => setCartOpen(false)} className="mt-5 border-b border-[#83735f] pb-1 text-[10px] tracking-widest">EXPLORE THE COLLECTION</button></div> : <><div className="flex-1 space-y-5 overflow-y-auto p-5">{cart.map((item, index) => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-4 border-b border-[#e5e0d7] pb-5"><img src={item.product.imageUrl} alt="" className="h-28 w-20 object-cover" /><div className="flex flex-1 flex-col"><p className="font-serif text-base">{item.product.name}</p><p className="mt-1 text-[10px] text-[#827c72]">{item.size} · {item.color}</p><p className="mt-2 text-xs">{money(item.product.price)}</p><div className="mt-auto flex items-center gap-3"><button onClick={() => changeQuantity(index, -1)} aria-label="Decrease quantity"><Minus className="h-3 w-3" /></button><span className="text-xs">{item.quantity}</span><button onClick={() => changeQuantity(index, 1)} aria-label="Increase quantity"><Plus className="h-3 w-3" /></button><button onClick={() => setCart(items => items.filter((_, i) => i !== index))} className="ml-auto text-[10px] underline">Remove</button></div></div></div>)}</div>    <div className="space-y-3 border-t border-[#e5e0d7] p-5"><div className="flex justify-between text-sm"><span>Subtotal</span><span>{money(subtotal)}</span></div><div className="flex justify-between text-xs text-[#777168]"><span>{deliveryMethod === 'pickup' ? 'Store pickup' : 'Delivery'}</span><span>{shipping ? money(shipping) : deliveryMethod === 'pickup' ? 'Pickup' : 'Complimentary'}</span></div><p className="text-[10px] text-[#777168]">Prices include 20% VAT, NHIL, and GETFund.</p><button onClick={() => { setCartOpen(false); setCheckoutOpen(true); }} className="w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white">CONTINUE TO CHECKOUT · {money(total)}</button></div></>}</aside></div>}
 
-    {checkoutOpen && <div className="fixed inset-0 z-[60] overflow-y-auto bg-[#f8f7f4]">
-      <header className="sticky top-0 z-10 border-b border-[#e8e4dc] bg-[#f8f7f4]/95 backdrop-blur">
-        <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between px-5">
-          <button type="button" onClick={() => { setCheckoutOpen(false); setCartOpen(true); }} className="text-[10px] tracking-[.15em] text-[#615d55]">← BACK TO BAG</button>
-          <span className="font-serif text-lg tracking-[.08em]">OHEMAABA</span>
-          <span className="text-[9px] tracking-[.15em] text-[#827c72]">SECURE CHECKOUT</span>
+    {checkoutOpen && <div className="fixed inset-0 z-[60] overflow-y-auto bg-[#faf7f2]">
+      <header className="sticky top-0 z-10 border-b border-[#e8e4dc] bg-[#faf7f2]/95 backdrop-blur">
+        <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
+          <a href="/shop/" className="font-serif text-[21px] tracking-[.05em]">OHEMAABA</a>
+          <nav className="hidden items-center gap-8 text-[12px] tracking-[.08em] md:flex">
+            <a href="/shop/#collection">SHOP</a>
+            <a href="/shop/#collection">DRESSES</a>
+            <a href="/shop/#story">OUR STORY</a>
+          </nav>
+          <button type="button" onClick={() => { setCheckoutOpen(false); setCartOpen(true); }} className="relative p-2" aria-label={`Back to bag, ${count} items`}>
+            <ShoppingBag className="h-5 w-5" />
+            {count > 0 && <span className="absolute -right-1 -top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#28352d] px-1 text-[9px] text-white">{count}</span>}
+          </button>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-5 py-9 md:py-12">
-        <div className="mb-8">
-          <span className="text-[9px] tracking-[.25em] text-[#8d674d]">A FEW DETAILS</span>
-          <h1 className="mt-2 font-serif text-3xl md:text-4xl">Checkout</h1>
-          <p className="mt-2 text-sm text-[#777168]">Complete your details and choose how you would like to receive your order.</p>
-        </div>
-        <form onSubmit={placeOrder} className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-14">
-          <div className="space-y-8">
-            <section className="border-b border-[#e5e0d7] pb-8">
-              <h2 className="font-serif text-xl">Contact information</h2>
+      <main className="mx-auto max-w-[1400px] px-5 py-10 md:px-10 md:py-12">
+        <h1 className="mb-8 font-serif text-4xl md:text-[40px]">Checkout</h1>
+        <form onSubmit={placeOrder} className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(360px,.85fr)] lg:gap-12">
+          <div className="space-y-6">
+            <section className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8">
+              <h2 className="font-serif text-2xl">Contact Information</h2>
+              <p className="mt-5 text-sm text-[#777168]">Checking out as a guest.</p>
+              <label className="mt-5 block text-sm">Full name
+                <input required autoComplete="name" value={customer.name} onChange={event => setCustomer(value => ({ ...value, name: event.target.value }))} placeholder="Ama Asante" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]" />
+              </label>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                {([['name', 'Full name', 'text'], ['email', 'Email address', 'email'], ['phone', 'Phone number', 'tel']] as const).map(([key, label, type]) =>
-                  <label key={key} className="text-[10px] tracking-[.12em]">{label.toUpperCase()}
-                    <input required type={type} autoComplete={key === 'name' ? 'name' : key === 'email' ? 'email' : 'tel'} value={customer[key]} onChange={event => setCustomer(value => ({ ...value, [key]: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
-                  </label>
-                )}
+                <label className="text-sm">Email
+                  <input required type="email" autoComplete="email" value={customer.email} onChange={event => setCustomer(value => ({ ...value, email: event.target.value }))} placeholder="you@example.com" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">Phone
+                  <input required type="tel" autoComplete="tel" value={customer.phone} onChange={event => setCustomer(value => ({ ...value, phone: event.target.value }))} placeholder="+233 XX XXX XXXX" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]" />
+                </label>
               </div>
             </section>
 
-            <section className="border-b border-[#e5e0d7] pb-8">
-              <h2 className="font-serif text-xl">Delivery options</h2>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {([['delivery', 'Delivery', 'Deliver to your address'], ['pickup', 'Self pickup', 'Collect from our store']] as const).map(([value, label, description]) =>
-                  <button key={value} type="button" onClick={() => setDeliveryMethod(value)} className={`border p-4 text-left transition ${deliveryMethod === value ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9] hover:border-[#28352d]'}`}>
-                    <span className="flex items-center justify-between font-medium">{label}{deliveryMethod === value && <Check className="h-4 w-4" />}</span>
-                    <span className={`mt-1 block text-xs ${deliveryMethod === value ? 'text-white/75' : 'text-[#777168]'}`}>{description}</span>
+            <section className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8">
+              <h2 className="font-serif text-2xl">Delivery Options</h2>
+              <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                {([
+                  ['delivery', 'Delivery', 'We deliver to your address', Truck],
+                  ['pickup', 'Self Pickup', 'Pick up from our shop', MapPin],
+                ] as const).map(([value, label, description, Icon]) =>
+                  <button key={value} type="button" onClick={() => setDeliveryMethod(value)} className={`flex min-h-[136px] flex-col items-center justify-center rounded-xl border-2 px-4 py-5 text-center transition ${deliveryMethod === value ? 'border-[#8d674d] bg-[#fbf6f0] text-[#754a3b]' : 'border-[#e6ded5] bg-white hover:border-[#c5ab9b]'}`}>
+                    <Icon className="mb-3 h-6 w-6" />
+                    <span className="font-semibold">{label}</span>
+                    <span className="mt-2 text-sm text-[#827c72]">{description}</span>
                   </button>
                 )}
               </div>
-              {deliveryMethod === 'delivery' ? <div className="mt-6">
-                <h3 className="font-serif text-lg">Delivery address</h3>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <label className="text-[10px] tracking-[.12em] sm:col-span-2">ADDRESS OR NEAREST LANDMARK
-                    <input required autoComplete="street-address" value={customer.street} onChange={event => setCustomer(value => ({ ...value, street: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
-                  </label>
-                  <label className="text-[10px] tracking-[.12em]">CITY OR TOWN
-                    <input required autoComplete="address-level2" value={customer.city} onChange={event => setCustomer(value => ({ ...value, city: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
-                  </label>
-                  <label className="text-[10px] tracking-[.12em]">REGION
-                    <select required value={customer.region} onChange={event => setCustomer(value => ({ ...value, region: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]">
-                      <option value="">Select region</option>
-                      {['Ahafo', 'Ashanti', 'Bono', 'Bono East', 'Central', 'Eastern', 'Greater Accra', 'North East', 'Northern', 'Oti', 'Savannah', 'Upper East', 'Upper West', 'Volta', 'Western', 'Western North'].map(region => <option key={region}>{region}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-[10px] tracking-[.12em] sm:col-span-2">SPECIAL REQUEST <span className="text-[#999188]">(OPTIONAL)</span>
-                    <textarea maxLength={300} value={customer.specialInstructions} onChange={event => setCustomer(value => ({ ...value, specialInstructions: event.target.value }))} className="mt-2 block min-h-20 w-full resize-y border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
-                  </label>
-                </div>
-              </div> : <p className="mt-4 text-sm leading-6 text-[#777168]">Pick up your order from our store in Kenyase, Kumasi. We’ll confirm when it is ready.</p>}
             </section>
 
-            <section>
-              <h2 className="font-serif text-xl">Secure payment</h2>
-              <p className="mt-1 text-xs text-[#777168]">Choose a payment method. Payment is securely processed by Paystack.</p>
-              <div className="mt-4 grid grid-cols-2 gap-3">
+            {deliveryMethod === 'delivery' && <section className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8">
+              <h2 className="font-serif text-2xl">Delivery Address</h2>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <label className="text-sm sm:col-span-2">Location
+                  <input required autoComplete="street-address" value={customer.street} onChange={event => setCustomer(value => ({ ...value, street: event.target.value }))} placeholder="e.g. Osu, near the Shell station" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">City or town
+                  <input required autoComplete="address-level2" value={customer.city} onChange={event => setCustomer(value => ({ ...value, city: event.target.value }))} className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">Region
+                  <select required value={customer.region} onChange={event => setCustomer(value => ({ ...value, region: event.target.value }))} className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none transition focus:border-[#8d674d]">
+                    <option value="">Select region</option>
+                    {['Ahafo', 'Ashanti', 'Bono', 'Bono East', 'Central', 'Eastern', 'Greater Accra', 'North East', 'Northern', 'Oti', 'Savannah', 'Upper East', 'Upper West', 'Volta', 'Western', 'Western North'].map(region => <option key={region}>{region}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm sm:col-span-2">Special Request <span className="text-[#827c72]">(optional)</span>
+                  <textarea maxLength={300} value={customer.specialInstructions} onChange={event => setCustomer(value => ({ ...value, specialInstructions: event.target.value }))} placeholder="Any special instructions…" className="mt-2 block min-h-24 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 py-4 text-sm outline-none transition focus:border-[#8d674d]" />
+                </label>
+              </div>
+            </section>}
+
+            <section className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8">
+              <p className="font-medium">Secure Payment via Paystack</p>
+              <p className="mt-2 text-sm leading-6 text-[#777168]">Card or Mobile Money payment is completed on Paystack’s secure checkout.</p>
+              <div className="mt-5 grid grid-cols-2 gap-3">
                 {([['mobile_money', 'Mobile Money'], ['card', 'Card']] as const).map(([value, label]) =>
-                  <button key={value} type="button" onClick={() => setMethod(value)} className={`border px-4 py-3 text-xs ${method === value ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9]'}`}>
-                    {method === value && <Check className="mr-2 inline h-3 w-3" />}{label}
+                  <button key={value} type="button" onClick={() => setMethod(value)} className={`rounded-xl border px-4 py-3 text-sm transition ${method === value ? 'border-[#8d674d] bg-[#fbf6f0] text-[#754a3b]' : 'border-[#e6ded5] hover:border-[#c5ab9b]'}`}>
+                    {method === value && <Check className="mr-2 inline h-4 w-4" />}{label}
                   </button>
                 )}
               </div>
-              <p className="mt-3 text-[10px] leading-5 text-[#777168]">Your card details and Mobile Money PIN are entered only on Paystack’s secure checkout.</p>
             </section>
           </div>
 
-          <aside className="h-fit border border-[#e5e0d7] bg-white/40 p-5 md:p-6 lg:sticky lg:top-24">
-            <h2 className="font-serif text-xl">Order summary <span className="font-sans text-xs text-[#898277]">({count} {count === 1 ? 'item' : 'items'})</span></h2>
-            <div className="mt-5 max-h-72 space-y-4 overflow-y-auto">
-              {cart.map(item => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-3">
-                <img src={item.product.imageUrl} alt="" className="h-20 w-16 shrink-0 object-cover" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-serif text-sm">{item.product.name}</p>
-                  <p className="mt-1 text-[10px] text-[#827c72]">{item.size} · {item.color} · Qty {item.quantity}</p>
+          <aside className="h-fit rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8 lg:sticky lg:top-24">
+            <h2 className="font-serif text-2xl">Order Summary</h2>
+            <div className="mt-6 max-h-72 space-y-5 overflow-y-auto">
+              {cart.map(item => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex items-center gap-4">
+                <div className="relative">
+                  <img src={item.product.imageUrl} alt="" className="h-[70px] w-[70px] rounded-xl object-cover" />
+                  <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#8d674d] px-1 text-[10px] text-white">{item.quantity}</span>
                 </div>
-                <span className="shrink-0 text-xs">{money(item.product.price * item.quantity)}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{item.product.name}</p>
+                  <p className="mt-1 text-sm text-[#827c72]">{item.size}{item.color ? ` · ${item.color}` : ''}</p>
+                </div>
+                <span className="shrink-0 text-sm font-medium">{money(item.product.price * item.quantity)}</span>
               </div>)}
             </div>
-            <div className="mt-5 space-y-3 border-t border-[#e5e0d7] pt-5 text-xs">
-              <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
-              <div className="flex justify-between"><span>{deliveryMethod === 'pickup' ? 'Store pickup' : 'Delivery'}</span><span>{shipping ? money(shipping) : deliveryMethod === 'pickup' ? 'Pickup' : 'Complimentary'}</span></div>
-              <div className="flex justify-between text-[#777168]"><span>VAT + NHIL + GETFund included</span><span>{money(tax)}</span></div>
-              <div className="flex justify-between border-t border-[#e5e0d7] pt-4 text-base font-semibold"><span>Total</span><span>{money(total)}</span></div>
+            <div className="mt-6 space-y-4 border-t border-[#e8e4dc] pt-5 text-sm">
+              <div className="flex justify-between"><span className="text-[#777168]">Subtotal</span><span>{money(subtotal)}</span></div>
+              <div className="flex justify-between"><span className="text-[#777168]">Shipping</span><span className={shipping === 0 ? 'text-emerald-700' : ''}>{deliveryMethod === 'pickup' ? 'Self pickup' : shipping ? money(shipping) : 'Complimentary'}</span></div>
+              <div className="flex justify-between border-t border-[#e8e4dc] pt-4 text-lg font-semibold"><span>Total</span><span className="text-[#754a3b]">{money(total)}</span></div>
             </div>
-            <p className="mt-4 text-[10px] leading-5 text-[#777168]">Delivery is complimentary on orders of GH₵150 or more.</p>
-            <button disabled={busy || !cart.length} className="mt-5 w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white transition hover:bg-[#3d5144] disabled:cursor-not-allowed disabled:opacity-50">{busy ? 'CONNECTING TO PAYSTACK…' : `PAY ${money(total)} SECURELY`}</button>
-            <p className="mt-3 text-center text-[9px] text-[#898277]">By continuing, you agree to complete payment through Paystack.</p>
+            <p className="mt-4 text-xs text-[#827c72]">VAT + NHIL + GETFund are included in product prices.</p>
+            <button disabled={busy || !cart.length} className="mt-6 flex w-full items-center justify-center gap-3 rounded-full bg-[#8d3f40] py-4 text-sm font-semibold text-white transition hover:bg-[#753536] disabled:cursor-not-allowed disabled:opacity-50">{busy ? 'Connecting to Paystack…' : `Pay ${money(total)}`}<ArrowRight className="h-4 w-4" /></button>
           </aside>
         </form>
       </main>
