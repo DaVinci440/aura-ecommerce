@@ -128,6 +128,7 @@ export function Storefront() {
     return inCategory && inSearch;
   }), [products, category, search]);
   const categoryOptions = [{ slug: 'all', name: 'All pieces' }, ...categories];
+  const dressesCategory = categories.find(item => item.slug.toLowerCase().includes('dress') || item.name.toLowerCase().includes('dress'))?.slug || 'dresses';
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const shipping = deliveryMethod === 'pickup' || subtotal >= 150 ? 0 : cart.length ? 15 : 0;
@@ -244,8 +245,8 @@ export function Storefront() {
         <button className="md:hidden" aria-label="Open menu" onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X /> : <Menu />}</button>
         <a href="/shop/" onClick={event => { event.preventDefault(); navigateToPage('home'); }} className="text-center leading-tight"><span className="block font-serif text-[21px] tracking-[.05em]">OHEMAABA</span><span className="mt-1 block text-[9px] tracking-[.31em] text-[#827c72]">MODEST &amp; STYLISH</span></a>
         <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
-          <button onClick={() => navigateToCollection()}>SHOP</button>
-          <button onClick={() => navigateToCollection('Dresses')}>DRESSES</button>
+          <button onClick={() => navigateToCollection('all')}>SHOP</button>
+          <button onClick={() => navigateToCollection(dressesCategory)}>DRESSES</button>
           <a href="/shop/preorder" onClick={event => { event.preventDefault(); navigateToPage('preorder'); }}>PRE-ORDER</a>
           <a href="/shop/track-order" onClick={event => { event.preventDefault(); navigateToPage('track-order'); }}>TRACK ORDER</a>
           <a href="/shop/contact" onClick={event => { event.preventDefault(); navigateToPage('contact'); }}>CONTACT</a>
@@ -437,7 +438,7 @@ export function Storefront() {
         <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
           <a href="/shop/" onClick={event => { event.preventDefault(); navigateToPage('home'); }} className="font-serif text-[21px] tracking-[.05em]">OHEMAABA</a>
           <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
-            <a href="/shop/#collection" onClick={event => { event.preventDefault(); navigateToCollection(); }}>SHOP</a>
+            <a href="/shop/#collection" onClick={event => { event.preventDefault(); navigateToCollection('all'); }}>SHOP</a>
             <a href="/shop/preorder" onClick={event => { event.preventDefault(); navigateToPage('preorder'); }}>PRE-ORDER</a>
             <a href="/shop/track-order" onClick={event => { event.preventDefault(); navigateToPage('track-order'); }}>TRACK ORDER</a>
             <a href="/shop/contact" onClick={event => { event.preventDefault(); navigateToPage('contact'); }}>CONTACT</a>
