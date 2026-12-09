@@ -34,6 +34,7 @@ export function createRateLimiter(options: { windowMs: number; max: number; name
 export const apiRateLimit = createRateLimiter({ name: 'api', windowMs: 15 * 60_000, max: 300 });
 export const accountCreationRateLimit = createRateLimiter({ name: 'account-create', windowMs: 60 * 60_000, max: 5 });
 export const orderRateLimit = createRateLimiter({ name: 'order-create', windowMs: 60 * 60_000, max: 8 });
+export const orderTrackRateLimit = createRateLimiter({ name: 'order-track', windowMs: 15 * 60_000, max: 10 });
 export const imageUploadRateLimit = createRateLimiter({ name: 'image-upload', windowMs: 60 * 60_000, max: 12 });
 export const aiRateLimit = createRateLimiter({ name: 'ai', windowMs: 60 * 60_000, max: 20 });
 

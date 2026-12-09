@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Paystack from '@paystack/inline-js';
-import { ArrowDown, ArrowRight, Check, ChevronDown, Heart, MapPin, Menu, Minus, Plus, Search, ShoppingBag, Truck, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, ChevronDown, Heart, MapPin, Menu, MessageCircle, Minus, Phone, Plus, Search, Send, ShoppingBag, Truck, X } from 'lucide-react';
 import heroImage from './assets/ohemaaba-profile.jpg';
 import storyImage from './assets/our-story.jpg';
 
@@ -11,9 +11,21 @@ type Product = {
 };
 type CartItem = { product: Product; size: string; color: string; quantity: number };
 type StoreCategory = { slug: string; name: string };
+type TrackedOrder = {
+  id: string;
+  status: 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
+  paymentStatus: string;
+  createdAt: string;
+  updatedAt: string;
+  subtotal: number;
+  shipping: number;
+  total: number;
+  items: Array<{ productName: string; quantity: number; size: string | null; color: string | null }>;
+};
 const money = (value: number) => `GH₵${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const apiUrl = (path: string) => `${apiBaseUrl}${path}`;
+const whatsappUrl = (message: string) => `https://wa.me/233552867632?text=${encodeURIComponent(message)}`;
 
 export function Storefront() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -33,6 +45,12 @@ export function Storefront() {
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '', street: '', city: '', region: '', specialInstructions: '' });
   const [deliveryMethod, setDeliveryMethod] = useState<'delivery' | 'pickup'>('delivery');
   const [method, setMethod] = useState<'card' | 'mobile_money'>('mobile_money');
+  const [trackingDetails, setTrackingDetails] = useState({ orderId: '', email: '' });
+  const [trackingOrder, setTrackingOrder] = useState<TrackedOrder | null>(null);
+  const [trackingBusy, setTrackingBusy] = useState(false);
+  const [trackingError, setTrackingError] = useState('');
+  const [contactDetails, setContactDetails] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
+  const [preOrderDetails, setPreOrderDetails] = useState({ name: '', phone: '', product: '', notes: '' });
 
   const loadProducts = async () => {
     setLoading(true);
@@ -71,6 +89,7 @@ export function Storefront() {
   const shipping = deliveryMethod === 'pickup' || subtotal >= 150 ? 0 : cart.length ? 15 : 0;
   const tax = Number((subtotal * 0.20 / 1.20).toFixed(2));
   const total = subtotal + shipping;
+  const trackingStatusIndex = trackingOrder ? ['pending', 'paid', 'shipped', 'delivered'].indexOf(trackingOrder.status) : -1;
 
   const addToCart = (product: Product, selectedSize = product.sizes[0] || 'One size', selectedColor = product.colors[0] || 'Default') => {
     if (product.stock < 1) return;
@@ -83,6 +102,53 @@ export function Storefront() {
     setNotice('Added to your bag');
   };
   const changeQuantity = (index: number, delta: number) => setCart(previous => previous.map((item, i) => i === index ? { ...item, quantity: Math.max(1, Math.min(item.quantity + delta, item.product.stock)) } : item));
+
+  const trackOrder = async (event: FormEvent) => {
+    event.preventDefault();
+    if (trackingBusy) return;
+    setTrackingBusy(true);
+    setTrackingError('');
+    setTrackingOrder(null);
+    try {
+      const response = await fetch(apiUrl('/api/store/orders/track'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: trackingDetails.orderId.trim(), email: trackingDetails.email.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'We could not find an order matching those details.');
+      setTrackingOrder(data.order as TrackedOrder);
+    } catch (error) {
+      setTrackingError(error instanceof Error ? error.message : 'Order tracking is temporarily unavailable.');
+    } finally {
+      setTrackingBusy(false);
+    }
+  };
+
+  const sendContactMessage = (event: FormEvent) => {
+    event.preventDefault();
+    const message = [
+      'Hello Ohemaaba,',
+      `Name: ${contactDetails.name}`,
+      `Email: ${contactDetails.email}`,
+      `Phone: ${contactDetails.phone || 'Not provided'}`,
+      `Topic: ${contactDetails.subject}`,
+      `Message: ${contactDetails.message}`,
+    ].join('\n');
+    window.open(whatsappUrl(message), '_blank', 'noopener,noreferrer');
+  };
+
+  const sendPreOrderRequest = (event: FormEvent) => {
+    event.preventDefault();
+    const message = [
+      'Hello Ohemaaba, I have a pre-order enquiry.',
+      `Name: ${preOrderDetails.name}`,
+      `Phone: ${preOrderDetails.phone}`,
+      `Item: ${preOrderDetails.product}`,
+      `Details: ${preOrderDetails.notes || 'No extra details'}`,
+    ].join('\n');
+    window.open(whatsappUrl(message), '_blank', 'noopener,noreferrer');
+  };
 
   const placeOrder = async (event: FormEvent) => {
     event.preventDefault();
@@ -133,10 +199,16 @@ export function Storefront() {
       <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
         <button className="md:hidden" aria-label="Open menu" onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X /> : <Menu />}</button>
         <a href="/shop/" className="text-center leading-tight"><span className="block font-serif text-[21px] tracking-[.05em]">OHEMAABA</span><span className="mt-1 block text-[9px] tracking-[.31em] text-[#827c72]">MODEST &amp; STYLISH</span></a>
-        <nav className="hidden items-center gap-8 text-[12px] tracking-[.08em] md:flex">{['New arrivals', 'Dresses', 'Our story'].map(label => <button key={label} onClick={() => label === 'Dresses' ? (setCategory('Dresses'), document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })) : document.getElementById(label === 'New arrivals' ? 'collection' : 'story')?.scrollIntoView({ behavior: 'smooth' })} className="transition hover:text-[#8d674d]">{label.toUpperCase()}</button>)}</nav>
+        <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
+          <button onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>SHOP</button>
+          <button onClick={() => { setCategory('Dresses'); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>DRESSES</button>
+          <a href="#preorder">PRE-ORDER</a>
+          <a href="#track-order">TRACK ORDER</a>
+          <a href="#contact">CONTACT</a>
+        </nav>
         <div className="flex items-center gap-4"><label className="hidden items-center gap-2 border-b border-[#d8d2c8] pb-1 md:flex"><Search className="h-4 w-4 text-[#7d776d]" /><input value={search} onChange={event => { setSearch(event.target.value); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }} placeholder="Search pieces" className="w-24 bg-transparent text-xs outline-none placeholder:text-[#999188]" /></label><button onClick={() => setCartOpen(true)} className="relative p-2" aria-label={`Shopping bag, ${count} items`}><ShoppingBag className="h-5 w-5" />{count > 0 && <span className="absolute -right-1 -top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#28352d] px-1 text-[9px] text-white">{count}</span>}</button></div>
       </div>
-      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categoryOptions.map(item => <button key={item.slug} className="block py-2 text-sm" onClick={() => { setCategory(item.slug); setMobileMenu(false); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>{item.name}</button>)}</div>}
+      {mobileMenu && <div className="border-t border-[#e8e4dc] px-5 py-4 md:hidden">{categoryOptions.map(item => <button key={item.slug} className="block py-2 text-sm" onClick={() => { setCategory(item.slug); setMobileMenu(false); document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }); }}>{item.name}</button>)}{[['Pre-order', '#preorder'], ['Track order', '#track-order'], ['Contact', '#contact']].map(([label, href]) => <a key={href} href={href} className="block py-2 text-sm" onClick={() => setMobileMenu(false)}>{label}</a>)}</div>}
     </header>
 
     {notice && <div className="fixed right-4 top-24 z-50 max-w-sm rounded-xl bg-[#28352d] px-5 py-3 text-sm text-white shadow-xl" role="status">{notice}<button onClick={() => setNotice('')} className="ml-4 text-white/70" aria-label="Dismiss"><X className="inline h-4 w-4" /></button></div>}
@@ -165,8 +237,150 @@ export function Storefront() {
       </section>
 
       <section id="story" className="bg-[#eae6de]"><div className="mx-auto grid max-w-[1400px] md:grid-cols-2"><div className="flex aspect-[4/5] min-h-[370px] items-center justify-center bg-[#eae6de]"><img src={storyImage} alt="Ohemaaba in a modest black outfit" className="h-full w-full object-contain object-center" loading="lazy" /></div><div className="flex items-center px-8 py-16 md:px-16 lg:px-24"><div className="max-w-[460px]"><span className="text-[10px] tracking-[.3em] text-[#8d674d]">A NOTE FROM OHEMAABA</span><h2 className="mt-4 font-serif text-4xl leading-tight md:text-[52px]">Style that feels<br /><i>like yourself.</i></h2><p className="mt-6 text-sm leading-7 text-[#68635b]">We believe what you wear should meet you where you are. Our collections bring together graceful silhouettes, a little bit of colour, and pieces you reach for again and again.</p><button onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })} className="mt-8 inline-flex items-center gap-3 text-[10px] tracking-[.18em]">FIND YOUR NEXT FAVOURITE <ArrowRight className="h-4 w-4" /></button></div></div></div></section>
+
+      <section id="preorder" className="scroll-mt-24 bg-[#28352d] px-5 py-16 text-[#f8f7f4] md:px-10 md:py-24">
+        <div className="mx-auto grid max-w-[1200px] gap-10 md:grid-cols-[.9fr_1.1fr] md:items-center md:gap-16">
+          <div>
+            <span className="text-[10px] tracking-[.3em] text-[#d9c4a5]">PRE-ORDER ENQUIRIES</span>
+            <h2 className="mt-4 font-serif text-4xl leading-tight md:text-5xl">Something special<br /><i>on the way?</i></h2>
+            <p className="mt-5 max-w-lg text-sm leading-7 text-white/75">Tell us which piece you are looking for and we’ll confirm availability, timing, and price with you directly.</p>
+            <p className="mt-4 text-xs leading-6 text-white/60">This sends an enquiry through WhatsApp only. It does not reserve an item or take payment; we’ll confirm the details with you first.</p>
+          </div>
+          <form onSubmit={sendPreOrderRequest} className="rounded-2xl bg-[#f8f7f4] p-6 text-[#28241f] md:p-8">
+            <h3 className="font-serif text-2xl">Request a pre-order</h3>
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <label className="text-sm">Your name
+                <input required value={preOrderDetails.name} onChange={event => setPreOrderDetails(value => ({ ...value, name: event.target.value }))} autoComplete="name" className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] bg-white px-4 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+              <label className="text-sm">Phone number
+                <input required type="tel" value={preOrderDetails.phone} onChange={event => setPreOrderDetails(value => ({ ...value, phone: event.target.value }))} autoComplete="tel" placeholder="+233 XX XXX XXXX" className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] bg-white px-4 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+              <label className="text-sm sm:col-span-2">Item or style you’re interested in
+                <input required value={preOrderDetails.product} onChange={event => setPreOrderDetails(value => ({ ...value, product: event.target.value }))} className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] bg-white px-4 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+              <label className="text-sm sm:col-span-2">Extra details <span className="text-[#827c72]">(optional)</span>
+                <textarea value={preOrderDetails.notes} onChange={event => setPreOrderDetails(value => ({ ...value, notes: event.target.value }))} maxLength={500} className="mt-2 block min-h-24 w-full rounded-lg border border-[#ded7cd] bg-white px-4 py-3 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+            </div>
+            <button className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#28352d] px-5 py-3.5 text-sm font-medium text-white transition hover:bg-[#3d5144]"><MessageCircle className="h-4 w-4" /> Send enquiry on WhatsApp</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="track-order" className="scroll-mt-24 bg-[#f8f7f4] px-5 py-16 md:px-10 md:py-24">
+        <div className="mx-auto max-w-[1200px]">
+          <div className="mb-9 max-w-2xl">
+            <span className="text-[10px] tracking-[.3em] text-[#8d674d]">ORDER UPDATES</span>
+            <h2 className="mt-3 font-serif text-4xl md:text-5xl">Track your order</h2>
+            <p className="mt-4 text-sm leading-6 text-[#777168]">Enter your order number and the email address used at checkout to see the latest status.</p>
+          </div>
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <form onSubmit={trackOrder} className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8">
+              <label className="block text-sm">Order number
+                <input required maxLength={100} value={trackingDetails.orderId} onChange={event => setTrackingDetails(value => ({ ...value, orderId: event.target.value }))} placeholder="e.g. ORD-20261209123456-abcde" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+              <label className="mt-5 block text-sm">Email used at checkout
+                <input required type="email" maxLength={254} autoComplete="email" value={trackingDetails.email} onChange={event => setTrackingDetails(value => ({ ...value, email: event.target.value }))} placeholder="you@example.com" className="mt-2 block h-14 w-full rounded-xl border border-[#e2d9cf] bg-white px-5 text-sm outline-none focus:border-[#8d674d]" />
+              </label>
+              {trackingError && <p className="mt-4 text-sm text-red-700" role="alert">{trackingError}</p>}
+              <button disabled={trackingBusy} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#28352d] px-5 py-4 text-sm font-medium text-white transition hover:bg-[#3d5144] disabled:opacity-60">
+                {trackingBusy ? 'Looking up order…' : 'Track order'}<ArrowRight className="h-4 w-4" />
+              </button>
+              <p className="mt-4 text-xs leading-5 text-[#827c72]">Your order number is shown in the payment confirmation message. We only show order details when both fields match.</p>
+            </form>
+            <div className="rounded-2xl border border-[#e6ded5] bg-white p-6 md:p-8" aria-live="polite">
+              {!trackingOrder && <div className="flex min-h-48 flex-col justify-center">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#f5eee7] text-[#8d674d]"><ShoppingBag className="h-5 w-5" /></span>
+                <h3 className="mt-4 font-serif text-2xl">Order progress</h3>
+                <p className="mt-2 text-sm leading-6 text-[#777168]">Your current order status and items will appear here after you look up an order.</p>
+              </div>}
+              {trackingOrder && <>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><p className="text-xs text-[#827c72]">Order number</p><h3 className="mt-1 font-serif text-xl">{trackingOrder.id}</h3></div>
+                  <span className={`rounded-full px-3 py-1.5 text-xs font-medium ${trackingOrder.status === 'cancelled' ? 'bg-red-50 text-red-700' : 'bg-[#f5eee7] text-[#754a3b]'}`}>{trackingOrder.status === 'pending' && trackingOrder.paymentStatus === 'pending' ? 'Awaiting payment' : trackingOrder.status[0].toUpperCase() + trackingOrder.status.slice(1)}</span>
+                </div>
+                <p className="mt-2 text-xs text-[#827c72]">Placed {new Date(trackingOrder.createdAt).toLocaleDateString('en-GH', { dateStyle: 'medium' })}</p>
+                {trackingOrder.status === 'cancelled' ? <p className="mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-700">This order was cancelled. Contact us if you need help.</p> : <div className="mt-6 space-y-4">
+                  {['Order placed', 'Payment confirmed', 'Shipped', 'Delivered'].map((step, index) => <div key={step} className="flex items-center gap-3">
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${index <= trackingStatusIndex ? 'bg-[#28352d] text-white' : 'border border-[#ddd5cb] text-[#aaa196]'}`}>{index <= trackingStatusIndex ? <Check className="h-4 w-4" /> : <span className="text-xs">{index + 1}</span>}</span>
+                    <span className={`text-sm ${index <= trackingStatusIndex ? 'font-medium text-[#28241f]' : 'text-[#898277]'}`}>{step}</span>
+                  </div>)}
+                </div>}
+                <div className="mt-6 border-t border-[#e8e4dc] pt-5">
+                  <p className="text-sm font-medium">Items</p>
+                  <ul className="mt-3 space-y-2 text-sm text-[#615d55]">{trackingOrder.items.map((item, index) => <li key={`${item.productName}-${index}`}>{item.productName}{item.size ? ` · ${item.size}` : ''}{item.color ? ` · ${item.color}` : ''} × {item.quantity}</li>)}</ul>
+                  <div className="mt-4 flex justify-between border-t border-[#e8e4dc] pt-4 font-semibold"><span>Total</span><span>{money(trackingOrder.total)}</span></div>
+                </div>
+              </>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="contact" className="scroll-mt-24 bg-[#eae6de] px-5 py-16 md:px-10 md:py-24">
+        <div className="mx-auto max-w-[1200px]">
+          <div className="mb-9 max-w-2xl">
+            <span className="text-[10px] tracking-[.3em] text-[#8d674d]">GET IN TOUCH</span>
+            <h2 className="mt-3 font-serif text-4xl md:text-5xl">We’d love to hear from you</h2>
+            <p className="mt-4 text-sm leading-6 text-[#68635b]">Questions about an order, a product, or visiting our shop? Send us a message and we’ll be happy to help.</p>
+          </div>
+          <div className="grid gap-6 lg:grid-cols-[.8fr_1.2fr]">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+              <a href="tel:+233552867632" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
+                <Phone className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">Call us</h3><p className="mt-2 text-sm text-[#777168]">+233 55 286 7632</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Call now →</span>
+              </a>
+              <a href={whatsappUrl('Hello Ohemaaba, I have a question about your store.')} target="_blank" rel="noreferrer" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d]">
+                <MessageCircle className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">WhatsApp</h3><p className="mt-2 text-sm text-[#777168]">Message us directly for help with products or orders.</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Chat with us →</span>
+              </a>
+              <a href="https://www.google.com/maps/dir/?api=1&destination=PCVQ%2B4J5%2C%20Kumasi%2C%20Ghana" target="_blank" rel="noreferrer" className="rounded-2xl border border-[#ded7cd] bg-white p-6 transition hover:border-[#8d674d] sm:col-span-2 lg:col-span-1">
+                <MapPin className="h-5 w-5 text-[#8d674d]" /><h3 className="mt-4 font-serif text-xl">Visit our shop</h3><p className="mt-2 text-sm leading-6 text-[#777168]">Same building as the MTN building, Kenyase-Kumasi, Ghana.</p><span className="mt-4 inline-block text-xs font-medium text-[#754a3b]">Get directions →</span>
+              </a>
+            </div>
+            <form onSubmit={sendContactMessage} className="rounded-2xl border border-[#ded7cd] bg-white p-6 md:p-8">
+              <h3 className="font-serif text-2xl">Send a message</h3>
+              <p className="mt-2 text-sm text-[#777168]">Your message will open in WhatsApp so you can review it before sending.</p>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <label className="text-sm">Full name
+                  <input required value={contactDetails.name} onChange={event => setContactDetails(value => ({ ...value, name: event.target.value }))} autoComplete="name" className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] px-4 text-sm outline-none focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">Email address
+                  <input required type="email" value={contactDetails.email} onChange={event => setContactDetails(value => ({ ...value, email: event.target.value }))} autoComplete="email" className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] px-4 text-sm outline-none focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">Phone <span className="text-[#827c72]">(optional)</span>
+                  <input type="tel" value={contactDetails.phone} onChange={event => setContactDetails(value => ({ ...value, phone: event.target.value }))} autoComplete="tel" className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] px-4 text-sm outline-none focus:border-[#8d674d]" />
+                </label>
+                <label className="text-sm">Subject
+                  <select required value={contactDetails.subject} onChange={event => setContactDetails(value => ({ ...value, subject: event.target.value }))} className="mt-2 block h-12 w-full rounded-lg border border-[#ded7cd] bg-white px-4 text-sm outline-none focus:border-[#8d674d]">
+                    <option value="">Select a topic</option><option>Order enquiry</option><option>Product question</option><option>Returns and refunds</option><option>Other</option>
+                  </select>
+                </label>
+                <label className="text-sm sm:col-span-2">Message
+                  <textarea required maxLength={2000} value={contactDetails.message} onChange={event => setContactDetails(value => ({ ...value, message: event.target.value }))} placeholder="Tell us how we can help…" className="mt-2 block min-h-32 w-full rounded-lg border border-[#ded7cd] px-4 py-3 text-sm outline-none focus:border-[#8d674d]" />
+                </label>
+              </div>
+              <button className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#28352d] px-5 py-3.5 text-sm font-medium text-white transition hover:bg-[#3d5144]"><Send className="h-4 w-4" /> Send message</button>
+            </form>
+          </div>
+        </div>
+      </section>
     </main>
-    <footer className="bg-[#28352d] px-5 py-14 text-[#f8f7f4] md:px-10"><div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-10 md:flex-row"><div><span className="font-serif text-2xl tracking-wider">OHEMAABA</span><p className="mt-3 max-w-xs text-xs leading-6 text-white/60">Modest &amp; Stylish. Thoughtful wardrobe staples, proudly made in Ghana.</p></div><div className="grid grid-cols-2 gap-10 text-[10px] tracking-[.17em]"><div><p className="mb-3 text-white/40">EXPLORE</p><button onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>THE COLLECTION</button></div><div><p className="mb-3 text-white/40">CONTACT &amp; LOCATION</p><a className="block" href="tel:+233552867632">+233 55 286 7632</a><a className="mt-3 block max-w-[220px] leading-5" href="https://www.google.com/maps/dir/?api=1&destination=PCVQ%2B4J5%2C%20Kumasi%2C%20Ghana" target="_blank" rel="noreferrer">Same building as the MTN building, Kenyase-Kumasi</a></div></div></div><div className="mx-auto mt-12 max-w-[1400px] border-t border-white/15 pt-5 text-[9px] tracking-[.16em] text-white/45">© {new Date().getFullYear()} MODEST &amp; STYLISH BY OHEMAABA · GHANA</div></footer>
+    <footer className="bg-[#28352d] px-5 py-14 text-[#f8f7f4] md:px-10">
+      <div className="mx-auto grid max-w-[1400px] gap-10 md:grid-cols-3">
+        <div><span className="font-serif text-2xl tracking-wider">OHEMAABA</span><p className="mt-3 max-w-xs text-xs leading-6 text-white/60">Modest &amp; Stylish. Thoughtful wardrobe staples, proudly made in Ghana.</p></div>
+        <div className="text-[10px] tracking-[.17em]">
+          <p className="mb-4 text-white/40">CUSTOMER CARE</p>
+          <a className="block py-1" href="#preorder">PRE-ORDER ENQUIRIES</a>
+          <a className="block py-1" href="#track-order">TRACK YOUR ORDER</a>
+          <a className="block py-1" href="#contact">CONTACT US</a>
+        </div>
+        <div className="text-[10px] tracking-[.17em]">
+          <p className="mb-4 text-white/40">CONTACT &amp; LOCATION</p>
+          <a className="block" href="tel:+233552867632">+233 55 286 7632</a>
+          <a className="mt-3 block max-w-[260px] leading-5" href="https://www.google.com/maps/dir/?api=1&destination=PCVQ%2B4J5%2C%20Kumasi%2C%20Ghana" target="_blank" rel="noreferrer">Same building as the MTN building, Kenyase-Kumasi</a>
+        </div>
+      </div>
+      <div className="mx-auto mt-12 max-w-[1400px] border-t border-white/15 pt-5 text-[9px] tracking-[.16em] text-white/45">© {new Date().getFullYear()} MODEST &amp; STYLISH BY OHEMAABA · GHANA</div>
+    </footer>
 
     {selected && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#171a17]/55 p-4" onClick={() => setSelected(null)}><section className="relative grid max-h-[90vh] w-full max-w-4xl overflow-y-auto bg-[#f8f7f4] md:grid-cols-2" onClick={event => event.stopPropagation()}><button onClick={() => setSelected(null)} className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[#f8f7f4]" aria-label="Close details"><X className="h-4 w-4" /></button><img src={selected.imageUrl} alt={selected.name} className="h-full min-h-[320px] max-h-[75vh] w-full object-cover" /><div className="flex flex-col justify-center p-7 md:p-10"><span className="text-[9px] uppercase tracking-[.25em] text-[#8d674d]">{selected.category}</span><h2 className="mt-2 font-serif text-3xl">{selected.name}</h2><p className="mt-3 text-base">{money(selected.price)}</p><p className="mt-5 text-sm leading-6 text-[#777168]">{selected.description}</p>{selected.sizes.length > 0 && <div className="mt-7"><p className="mb-2 text-[9px] tracking-[.18em]">SELECT SIZE</p><div className="flex flex-wrap gap-2">{selected.sizes.map(item => <button key={item} onClick={() => setSize(item)} className={`min-w-10 border px-3 py-2 text-xs ${size === item ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9]'}`}>{item}</button>)}</div></div>}{selected.colors.length > 0 && <div className="mt-5"><p className="mb-2 text-[9px] tracking-[.18em]">COLOUR</p><select value={color} onChange={event => setColor(event.target.value)} className="w-full border border-[#d9d3c9] bg-transparent px-3 py-2.5 text-xs">{selected.colors.map(item => <option key={item}>{item}</option>)}</select></div>}<p className="mt-4 text-[10px] text-[#817b71]">{selected.stock > 0 ? `${selected.stock} available` : 'Currently sold out'}</p><button disabled={selected.stock < 1} onClick={() => addToCart(selected, size, color)} className="mt-7 flex w-full items-center justify-center gap-3 bg-[#28352d] py-4 text-[10px] tracking-[.17em] text-white transition hover:bg-[#3d5144] disabled:cursor-not-allowed disabled:opacity-40">ADD TO BAG <ShoppingBag className="h-4 w-4" /></button></div></section></div>}
 
@@ -176,10 +390,11 @@ export function Storefront() {
       <header className="sticky top-0 z-10 border-b border-[#e8e4dc] bg-[#faf7f2]/95 backdrop-blur">
         <div className="mx-auto flex h-[76px] max-w-[1400px] items-center justify-between px-5 md:px-10">
           <a href="/shop/" className="font-serif text-[21px] tracking-[.05em]">OHEMAABA</a>
-          <nav className="hidden items-center gap-8 text-[12px] tracking-[.08em] md:flex">
+          <nav className="hidden items-center gap-6 text-[11px] tracking-[.08em] lg:flex">
             <a href="/shop/#collection">SHOP</a>
-            <a href="/shop/#collection">DRESSES</a>
-            <a href="/shop/#story">OUR STORY</a>
+            <a href="/shop/#preorder">PRE-ORDER</a>
+            <a href="/shop/#track-order">TRACK ORDER</a>
+            <a href="/shop/#contact">CONTACT</a>
           </nav>
           <button type="button" onClick={() => { setCheckoutOpen(false); setCartOpen(true); }} className="relative p-2" aria-label={`Back to bag, ${count} items`}>
             <ShoppingBag className="h-5 w-5" />

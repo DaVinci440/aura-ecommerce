@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { getSupabaseClient } from '../supabase';
 import { AuthenticatedRequest, requireAuth, requireAnyRole } from '../auth/auth';
-import { imageUploadRateLimit, orderRateLimit } from '../security';
+import { imageUploadRateLimit, orderRateLimit, orderTrackRateLimit } from '../security';
 import { priceToCents, signOfflinePrice, verifyOfflinePrice } from './price-snapshot';
 import { calculateShipping, isDeliveryMethod } from './checkout-shipping';
 
@@ -290,6 +290,35 @@ storeRouter.put('/products/:id', requireAuth, requireAnyRole('admin','owner'), a
   }catch(e:any){console.error('Product update failed:',e);res.status(503).json({error:'Could not update product'});}
 });
 storeRouter.delete('/products/:id',requireAuth,requireAnyRole('admin','owner'),async(req,res)=>{if(!validId(req.params.id))return res.status(400).json({error:'Invalid product ID'});const {error}=await getSupabaseClient().from('products').delete().eq('id',req.params.id);if(error){console.error('Product deletion failed:',error);return res.status(503).json({error:'Could not delete product'});}res.status(204).send();});
+
+storeRouter.post('/orders/track',orderTrackRateLimit,async(req,res)=>{
+  const orderId=req.body?.orderId;
+  const email=req.body?.email;
+  if(typeof orderId!=='string'||!validId(orderId.trim())||!validEmail(email))return res.status(400).json({error:'Enter a valid order number and checkout email'});
+  try {
+    const sb=getSupabaseClient();
+    const {data:order,error}=await sb.from('orders').select('id,status,payment_details,created_at,updated_at,subtotal,shipping,total')
+      .eq('id',orderId.trim()).eq('customer_email',email.trim().toLowerCase()).eq('channel','online').maybeSingle();
+    if(error)throw error;
+    if(!order)return res.status(404).json({error:'We could not find an order matching those details'});
+    const {data:items,error:itemsError}=await sb.from('order_items').select('product_name,quantity,size,color').eq('order_id',order.id);
+    if(itemsError)throw itemsError;
+    return res.json({order:{
+      id:order.id,
+      status:order.status,
+      paymentStatus:order.payment_details?.status||order.status,
+      createdAt:order.created_at,
+      updatedAt:order.updated_at,
+      subtotal:Number(order.subtotal),
+      shipping:Number(order.shipping),
+      total:Number(order.total),
+      items:(items||[]).map((item:any)=>({productName:item.product_name,quantity:Number(item.quantity),size:item.size,color:item.color})),
+    }});
+  } catch(error) {
+    console.error('Order tracking failed:',error);
+    return res.status(503).json({error:'Order tracking is temporarily unavailable'});
+  }
+});
 
 storeRouter.get('/orders',requireAuth,async(req,res)=>{
   try { const actor=(req as AuthenticatedRequest).user!; let q=getSupabaseClient().from('orders').select('*').order('created_at',{ascending:false}); if(actor.role==='customer') q=q.eq('user_id',actor.id); if(['online','pos'].includes(String(req.query.channel))) q=q.eq('channel',String(req.query.channel)); const {data:orders,error}=await q.limit(200); if(error) throw error;
