@@ -30,7 +30,8 @@ export function Storefront() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [customer, setCustomer] = useState({ name: '', email: '', phone: '', street: '', city: '' });
+  const [customer, setCustomer] = useState({ name: '', email: '', phone: '', street: '', city: '', region: '', specialInstructions: '' });
+  const [deliveryMethod, setDeliveryMethod] = useState<'delivery' | 'pickup'>('delivery');
   const [method, setMethod] = useState<'card' | 'mobile_money'>('mobile_money');
 
   const loadProducts = async () => {
@@ -67,7 +68,7 @@ export function Storefront() {
   const categoryOptions = [{ slug: 'all', name: 'All pieces' }, ...categories];
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const shipping = subtotal >= 150 ? 0 : cart.length ? 15 : 0;
+  const shipping = deliveryMethod === 'pickup' || subtotal >= 150 ? 0 : cart.length ? 15 : 0;
   const tax = Number((subtotal * 0.20 / 1.20).toFixed(2));
   const total = subtotal + shipping;
 
@@ -92,8 +93,17 @@ export function Storefront() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channel: 'online', customerName: customer.name, customerEmail: customer.email,
-          paymentMethod: method, shipping: subtotal >= 150 ? 0 : 15, taxRate: 0.20, discount: 0,
-          shippingAddress: { fullName: customer.name, phone: customer.phone, street: customer.street, city: customer.city, country: 'Ghana' },
+          paymentMethod: method, deliveryMethod, shipping, taxRate: 0.20, discount: 0,
+          shippingAddress: {
+            fullName: customer.name,
+            phone: customer.phone,
+            street: deliveryMethod === 'delivery' ? customer.street : '',
+            city: deliveryMethod === 'delivery' ? customer.city : '',
+            state: deliveryMethod === 'delivery' ? customer.region : '',
+            country: 'Ghana',
+            deliveryMethod,
+            specialInstructions: customer.specialInstructions,
+          },
           items: cart.map(item => ({ productId: item.product.id, size: item.size, color: item.color, quantity: item.quantity })),
         }),
       });
@@ -160,8 +170,105 @@ export function Storefront() {
 
     {selected && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#171a17]/55 p-4" onClick={() => setSelected(null)}><section className="relative grid max-h-[90vh] w-full max-w-4xl overflow-y-auto bg-[#f8f7f4] md:grid-cols-2" onClick={event => event.stopPropagation()}><button onClick={() => setSelected(null)} className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[#f8f7f4]" aria-label="Close details"><X className="h-4 w-4" /></button><img src={selected.imageUrl} alt={selected.name} className="h-full min-h-[320px] max-h-[75vh] w-full object-cover" /><div className="flex flex-col justify-center p-7 md:p-10"><span className="text-[9px] uppercase tracking-[.25em] text-[#8d674d]">{selected.category}</span><h2 className="mt-2 font-serif text-3xl">{selected.name}</h2><p className="mt-3 text-base">{money(selected.price)}</p><p className="mt-5 text-sm leading-6 text-[#777168]">{selected.description}</p>{selected.sizes.length > 0 && <div className="mt-7"><p className="mb-2 text-[9px] tracking-[.18em]">SELECT SIZE</p><div className="flex flex-wrap gap-2">{selected.sizes.map(item => <button key={item} onClick={() => setSize(item)} className={`min-w-10 border px-3 py-2 text-xs ${size === item ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9]'}`}>{item}</button>)}</div></div>}{selected.colors.length > 0 && <div className="mt-5"><p className="mb-2 text-[9px] tracking-[.18em]">COLOUR</p><select value={color} onChange={event => setColor(event.target.value)} className="w-full border border-[#d9d3c9] bg-transparent px-3 py-2.5 text-xs">{selected.colors.map(item => <option key={item}>{item}</option>)}</select></div>}<p className="mt-4 text-[10px] text-[#817b71]">{selected.stock > 0 ? `${selected.stock} available` : 'Currently sold out'}</p><button disabled={selected.stock < 1} onClick={() => addToCart(selected, size, color)} className="mt-7 flex w-full items-center justify-center gap-3 bg-[#28352d] py-4 text-[10px] tracking-[.17em] text-white transition hover:bg-[#3d5144] disabled:cursor-not-allowed disabled:opacity-40">ADD TO BAG <ShoppingBag className="h-4 w-4" /></button></div></section></div>}
 
-    {cartOpen && <div className="fixed inset-0 z-50 bg-black/35" onClick={() => setCartOpen(false)}><aside className="ml-auto flex h-full w-full max-w-md flex-col bg-[#f8f7f4]" onClick={event => event.stopPropagation()}><div className="flex items-center justify-between border-b border-[#e5e0d7] p-5"><div><span className="font-serif text-2xl">Your bag</span><span className="ml-2 text-xs text-[#898277]">({count})</span></div><button onClick={() => setCartOpen(false)} aria-label="Close bag"><X /></button></div>{cart.length === 0 ? <div className="flex flex-1 flex-col items-center justify-center text-center"><ShoppingBag className="h-7 w-7 text-[#898277]" /><p className="mt-4 font-serif text-xl">Your bag is waiting.</p><button onClick={() => setCartOpen(false)} className="mt-5 border-b border-[#83735f] pb-1 text-[10px] tracking-widest">EXPLORE THE COLLECTION</button></div> : <><div className="flex-1 space-y-5 overflow-y-auto p-5">{cart.map((item, index) => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-4 border-b border-[#e5e0d7] pb-5"><img src={item.product.imageUrl} alt="" className="h-28 w-20 object-cover" /><div className="flex flex-1 flex-col"><p className="font-serif text-base">{item.product.name}</p><p className="mt-1 text-[10px] text-[#827c72]">{item.size} · {item.color}</p><p className="mt-2 text-xs">{money(item.product.price)}</p><div className="mt-auto flex items-center gap-3"><button onClick={() => changeQuantity(index, -1)} aria-label="Decrease quantity"><Minus className="h-3 w-3" /></button><span className="text-xs">{item.quantity}</span><button onClick={() => changeQuantity(index, 1)} aria-label="Increase quantity"><Plus className="h-3 w-3" /></button><button onClick={() => setCart(items => items.filter((_, i) => i !== index))} className="ml-auto text-[10px] underline">Remove</button></div></div></div>)}</div><div className="space-y-3 border-t border-[#e5e0d7] p-5"><div className="flex justify-between text-sm"><span>Subtotal</span><span>{money(subtotal)}</span></div><div className="flex justify-between text-xs text-[#777168]"><span>Delivery</span><span>{shipping ? money(shipping) : 'Complimentary'}</span></div><p className="text-[10px] text-[#777168]">Prices include 20% VAT, NHIL, and GETFund.</p><button onClick={() => { setCartOpen(false); setCheckoutOpen(true); }} className="w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white">CONTINUE TO CHECKOUT · {money(total)}</button></div></>}</aside></div>}
+    {cartOpen && <div className="fixed inset-0 z-50 bg-black/35" onClick={() => setCartOpen(false)}><aside className="ml-auto flex h-full w-full max-w-md flex-col bg-[#f8f7f4]" onClick={event => event.stopPropagation()}><div className="flex items-center justify-between border-b border-[#e5e0d7] p-5"><div><span className="font-serif text-2xl">Your bag</span><span className="ml-2 text-xs text-[#898277]">({count})</span></div><button onClick={() => setCartOpen(false)} aria-label="Close bag"><X /></button></div>{cart.length === 0 ? <div className="flex flex-1 flex-col items-center justify-center text-center"><ShoppingBag className="h-7 w-7 text-[#898277]" /><p className="mt-4 font-serif text-xl">Your bag is waiting.</p><button onClick={() => setCartOpen(false)} className="mt-5 border-b border-[#83735f] pb-1 text-[10px] tracking-widest">EXPLORE THE COLLECTION</button></div> : <><div className="flex-1 space-y-5 overflow-y-auto p-5">{cart.map((item, index) => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-4 border-b border-[#e5e0d7] pb-5"><img src={item.product.imageUrl} alt="" className="h-28 w-20 object-cover" /><div className="flex flex-1 flex-col"><p className="font-serif text-base">{item.product.name}</p><p className="mt-1 text-[10px] text-[#827c72]">{item.size} · {item.color}</p><p className="mt-2 text-xs">{money(item.product.price)}</p><div className="mt-auto flex items-center gap-3"><button onClick={() => changeQuantity(index, -1)} aria-label="Decrease quantity"><Minus className="h-3 w-3" /></button><span className="text-xs">{item.quantity}</span><button onClick={() => changeQuantity(index, 1)} aria-label="Increase quantity"><Plus className="h-3 w-3" /></button><button onClick={() => setCart(items => items.filter((_, i) => i !== index))} className="ml-auto text-[10px] underline">Remove</button></div></div></div>)}</div>    <div className="space-y-3 border-t border-[#e5e0d7] p-5"><div className="flex justify-between text-sm"><span>Subtotal</span><span>{money(subtotal)}</span></div><div className="flex justify-between text-xs text-[#777168]"><span>{deliveryMethod === 'pickup' ? 'Store pickup' : 'Delivery'}</span><span>{shipping ? money(shipping) : deliveryMethod === 'pickup' ? 'Pickup' : 'Complimentary'}</span></div><p className="text-[10px] text-[#777168]">Prices include 20% VAT, NHIL, and GETFund.</p><button onClick={() => { setCartOpen(false); setCheckoutOpen(true); }} className="w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white">CONTINUE TO CHECKOUT · {money(total)}</button></div></>}</aside></div>}
 
-    {checkoutOpen && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4"><section className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto bg-[#f8f7f4] p-6 md:p-9"><button onClick={() => setCheckoutOpen(false)} className="absolute right-5 top-5" aria-label="Close checkout"><X className="h-5 w-5" /></button><span className="text-[9px] tracking-[.25em] text-[#8d674d]">ONE LAST STEP</span><h2 className="mt-2 font-serif text-3xl">Delivery &amp; payment</h2><p className="mt-2 text-xs text-[#777168]">Your order will appear in the shared Point of Sale order book.</p><form onSubmit={placeOrder} className="mt-7 space-y-4"><div className="grid gap-4 sm:grid-cols-2">{([['name','Full name','text'],['email','Email address (optional)','email'],['phone','Phone number','tel'],['city','City or town','text']] as const).map(([key,label,type]) => <label key={key} className="text-[10px] tracking-[.12em]">{label.toUpperCase()}<input required={key !== 'email'} type={type} autoComplete={key} value={customer[key]} onChange={event => setCustomer(value => ({ ...value, [key]: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" /></label>)}</div><label className="block text-[10px] tracking-[.12em]">DELIVERY ADDRESS<input required autoComplete="street-address" value={customer.street} onChange={event => setCustomer(value => ({ ...value, street: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" /></label><div className="pt-3"><p className="mb-3 text-[10px] tracking-[.15em]">PAY SECURELY WITH</p><div className="grid grid-cols-2 gap-3">{([['mobile_money','Mobile Money'],['card','Card']] as const).map(([value,label]) => <button key={value} type="button" onClick={() => setMethod(value)} className={`border px-4 py-3 text-xs ${method === value ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9]'}`}>{method === value && <Check className="mr-2 inline h-3 w-3" />}{label}</button>)}</div><p className="mt-2 text-[10px] leading-5 text-[#777168]">Payment opens on Paystack's secure checkout. Your PIN and card details are never entered on this website.</p></div><div className="space-y-2 border-t border-[#e5e0d7] pt-4 text-xs"><div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div><div className="flex justify-between"><span>Delivery</span><span>{shipping ? money(shipping) : 'Complimentary'}</span></div><div className="flex justify-between"><span>VAT + NHIL + GETFund included (20%)</span><span>{money(tax)}</span></div><div className="flex justify-between border-t border-[#e5e0d7] pt-3 text-base font-semibold"><span>Total</span><span>{money(total)}</span></div></div><button disabled={busy || !cart.length} className="w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white disabled:opacity-50">{busy ? 'CONNECTING TO PAYSTACK…' : `PAY ${money(total)} SECURELY`}</button></form></section></div>}
+    {checkoutOpen && <div className="fixed inset-0 z-[60] overflow-y-auto bg-[#f8f7f4]">
+      <header className="sticky top-0 z-10 border-b border-[#e8e4dc] bg-[#f8f7f4]/95 backdrop-blur">
+        <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between px-5">
+          <button type="button" onClick={() => { setCheckoutOpen(false); setCartOpen(true); }} className="text-[10px] tracking-[.15em] text-[#615d55]">← BACK TO BAG</button>
+          <span className="font-serif text-lg tracking-[.08em]">OHEMAABA</span>
+          <span className="text-[9px] tracking-[.15em] text-[#827c72]">SECURE CHECKOUT</span>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl px-5 py-9 md:py-12">
+        <div className="mb-8">
+          <span className="text-[9px] tracking-[.25em] text-[#8d674d]">A FEW DETAILS</span>
+          <h1 className="mt-2 font-serif text-3xl md:text-4xl">Checkout</h1>
+          <p className="mt-2 text-sm text-[#777168]">Complete your details and choose how you would like to receive your order.</p>
+        </div>
+        <form onSubmit={placeOrder} className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-14">
+          <div className="space-y-8">
+            <section className="border-b border-[#e5e0d7] pb-8">
+              <h2 className="font-serif text-xl">Contact information</h2>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {([['name', 'Full name', 'text'], ['email', 'Email address', 'email'], ['phone', 'Phone number', 'tel']] as const).map(([key, label, type]) =>
+                  <label key={key} className="text-[10px] tracking-[.12em]">{label.toUpperCase()}
+                    <input required type={type} autoComplete={key === 'name' ? 'name' : key === 'email' ? 'email' : 'tel'} value={customer[key]} onChange={event => setCustomer(value => ({ ...value, [key]: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
+                  </label>
+                )}
+              </div>
+            </section>
+
+            <section className="border-b border-[#e5e0d7] pb-8">
+              <h2 className="font-serif text-xl">Delivery options</h2>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                {([['delivery', 'Delivery', 'Deliver to your address'], ['pickup', 'Self pickup', 'Collect from our store']] as const).map(([value, label, description]) =>
+                  <button key={value} type="button" onClick={() => setDeliveryMethod(value)} className={`border p-4 text-left transition ${deliveryMethod === value ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9] hover:border-[#28352d]'}`}>
+                    <span className="flex items-center justify-between font-medium">{label}{deliveryMethod === value && <Check className="h-4 w-4" />}</span>
+                    <span className={`mt-1 block text-xs ${deliveryMethod === value ? 'text-white/75' : 'text-[#777168]'}`}>{description}</span>
+                  </button>
+                )}
+              </div>
+              {deliveryMethod === 'delivery' ? <div className="mt-6">
+                <h3 className="font-serif text-lg">Delivery address</h3>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <label className="text-[10px] tracking-[.12em] sm:col-span-2">ADDRESS OR NEAREST LANDMARK
+                    <input required autoComplete="street-address" value={customer.street} onChange={event => setCustomer(value => ({ ...value, street: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
+                  </label>
+                  <label className="text-[10px] tracking-[.12em]">CITY OR TOWN
+                    <input required autoComplete="address-level2" value={customer.city} onChange={event => setCustomer(value => ({ ...value, city: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
+                  </label>
+                  <label className="text-[10px] tracking-[.12em]">REGION
+                    <select required value={customer.region} onChange={event => setCustomer(value => ({ ...value, region: event.target.value }))} className="mt-2 block w-full border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]">
+                      <option value="">Select region</option>
+                      {['Ahafo', 'Ashanti', 'Bono', 'Bono East', 'Central', 'Eastern', 'Greater Accra', 'North East', 'Northern', 'Oti', 'Savannah', 'Upper East', 'Upper West', 'Volta', 'Western', 'Western North'].map(region => <option key={region}>{region}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[10px] tracking-[.12em] sm:col-span-2">SPECIAL REQUEST <span className="text-[#999188]">(OPTIONAL)</span>
+                    <textarea maxLength={300} value={customer.specialInstructions} onChange={event => setCustomer(value => ({ ...value, specialInstructions: event.target.value }))} className="mt-2 block min-h-20 w-full resize-y border border-[#d9d3c9] bg-white/60 px-3 py-3 text-sm outline-none focus:border-[#28352d]" />
+                  </label>
+                </div>
+              </div> : <p className="mt-4 text-sm leading-6 text-[#777168]">Pick up your order from our store in Kenyase, Kumasi. We’ll confirm when it is ready.</p>}
+            </section>
+
+            <section>
+              <h2 className="font-serif text-xl">Secure payment</h2>
+              <p className="mt-1 text-xs text-[#777168]">Choose a payment method. Payment is securely processed by Paystack.</p>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {([['mobile_money', 'Mobile Money'], ['card', 'Card']] as const).map(([value, label]) =>
+                  <button key={value} type="button" onClick={() => setMethod(value)} className={`border px-4 py-3 text-xs ${method === value ? 'border-[#28352d] bg-[#28352d] text-white' : 'border-[#d9d3c9]'}`}>
+                    {method === value && <Check className="mr-2 inline h-3 w-3" />}{label}
+                  </button>
+                )}
+              </div>
+              <p className="mt-3 text-[10px] leading-5 text-[#777168]">Your card details and Mobile Money PIN are entered only on Paystack’s secure checkout.</p>
+            </section>
+          </div>
+
+          <aside className="h-fit border border-[#e5e0d7] bg-white/40 p-5 md:p-6 lg:sticky lg:top-24">
+            <h2 className="font-serif text-xl">Order summary <span className="font-sans text-xs text-[#898277]">({count} {count === 1 ? 'item' : 'items'})</span></h2>
+            <div className="mt-5 max-h-72 space-y-4 overflow-y-auto">
+              {cart.map(item => <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-3">
+                <img src={item.product.imageUrl} alt="" className="h-20 w-16 shrink-0 object-cover" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-serif text-sm">{item.product.name}</p>
+                  <p className="mt-1 text-[10px] text-[#827c72]">{item.size} · {item.color} · Qty {item.quantity}</p>
+                </div>
+                <span className="shrink-0 text-xs">{money(item.product.price * item.quantity)}</span>
+              </div>)}
+            </div>
+            <div className="mt-5 space-y-3 border-t border-[#e5e0d7] pt-5 text-xs">
+              <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
+              <div className="flex justify-between"><span>{deliveryMethod === 'pickup' ? 'Store pickup' : 'Delivery'}</span><span>{shipping ? money(shipping) : deliveryMethod === 'pickup' ? 'Pickup' : 'Complimentary'}</span></div>
+              <div className="flex justify-between text-[#777168]"><span>VAT + NHIL + GETFund included</span><span>{money(tax)}</span></div>
+              <div className="flex justify-between border-t border-[#e5e0d7] pt-4 text-base font-semibold"><span>Total</span><span>{money(total)}</span></div>
+            </div>
+            <p className="mt-4 text-[10px] leading-5 text-[#777168]">Delivery is complimentary on orders of GH₵150 or more.</p>
+            <button disabled={busy || !cart.length} className="mt-5 w-full bg-[#28352d] py-4 text-[10px] tracking-[.18em] text-white transition hover:bg-[#3d5144] disabled:cursor-not-allowed disabled:opacity-50">{busy ? 'CONNECTING TO PAYSTACK…' : `PAY ${money(total)} SECURELY`}</button>
+            <p className="mt-3 text-center text-[9px] text-[#898277]">By continuing, you agree to complete payment through Paystack.</p>
+          </aside>
+        </form>
+      </main>
+    </div>}
   </div>;
 }
